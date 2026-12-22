@@ -33,6 +33,7 @@ services/
   download_service.py      # yt-dlp 下載 + SRT 清理
   separation_service.py    # Demucs/UVR AI 分離
   environment_service.py   # 環境初始化、工具下載
+  workflow_service.py      # 四個分頁的處理流程（不依賴 Tkinter）
   task_runner.py           # 背景執行緒任務管理
 ```
 

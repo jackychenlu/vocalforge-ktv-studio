@@ -654,6 +654,130 @@ except Exception as e:
             return False
         return self._probe_onnxruntime_stack(self.gpu_lib_dir, expect_gpu=True) == "ORT_OK_GPU"
 
+    def diagnose_gpu(self) -> tuple[str, str] | None:
+        """檢測 GPU 核心並寫入 log；需要修復時回傳詢問視窗的 (標題, 內容)。"""
+        gpu_lib_dir_posix = str(self.gpu_lib_dir).replace("\\", "/")
+        check_script = f"""
+import sys, os
+# 使用正斜線避免 Windows 轉義問題
+target_lib = r'{gpu_lib_dir_posix}'
+sys.path.insert(0, target_lib)
+
+# 動態加入所有 NVIDIA 相關 DLL 目錄
+if hasattr(os, 'add_dll_directory'):
+    for root, dirs, files in os.walk(target_lib):
+        if 'bin' in dirs or 'lib' in dirs:
+            for d in ['bin', 'lib']:
+                p = os.path.join(root, d)
+                if os.path.isdir(p):
+                    try: os.add_dll_directory(p)
+                    except Exception: pass
+
+libs_found =[]
+
+try:
+    import onnxruntime as ort
+    libs_found.append('onnxruntime')
+    print(f'[OK] ONNX Runtime 版本: {{ort.__version__}}')
+    providers = ort.get_available_providers()
+    print(f'[OK] 可用運算提供者 (Providers): {{providers}}')
+    
+    if 'CUDAExecutionProvider' in providers:
+        print('[SUCCESS] ONNX CUDA 提供者已就緒')
+    else:
+        print('[INFO] ONNX 找不到 CUDA 提供者')
+except ImportError:
+    print(f'[ERROR] 尚未安裝 onnxruntime 套件 (搜尋路徑: {{target_lib}})')
+except Exception as e:
+    err_str = str(e)
+    if 'DLL' in err_str or 'dll' in err_str or '初始化' in err_str or 'initialization routine' in err_str:
+        print('[ERROR] onnxruntime DLL 載入失敗：安裝的是 GPU 版本但缺少 CUDA 環境')
+        print('[HINT] 請點擊「一鍵修復/初始化環境」重新安裝正確版本')
+    else:
+        print(f'[ERROR] ONNX 檢測出錯: {{err_str}}')
+
+try:
+    import torch
+    libs_found.append('torch')
+    print(f'[OK] PyTorch 版本: {{torch.__version__}}')
+    print(f'[DEBUG] PyTorch 路徑: {{torch.__file__}}')
+    if torch.cuda.is_available():
+        try:
+            # 嘗試進行一個簡單的運算以確保算力相容
+            test_tensor = torch.zeros(1).cuda()
+            print(f'[OK] PyTorch CUDA 是否可用: True')
+            print(f'[OK] 偵測到 GPU: {{torch.cuda.get_device_name(0)}}')
+        except Exception as e:
+            print(f'[ERROR] PyTorch 雖然偵測到 CUDA，但運算失敗 (可能是算力不相容): {{str(e)}}')
+    else:
+        if "+cpu" in torch.__version__:
+            print('[INFO] 當前安裝的是 PyTorch CPU 版本，無法使用 GPU 加速')
+        else:
+            print('[INFO] PyTorch 偵測不到 CUDA，請檢查驅動程式')
+except ImportError:
+    print('[ERROR] 尚未安裝 torch 套件')
+except Exception as e:
+    print(f'[ERROR] PyTorch 檢測出錯: {{str(e)}}')
+
+if not libs_found:
+    print('[STATUS] 核心 AI 套件尚未安裝')
+"""
+        try:
+            res = subprocess.run(
+                [str(self.local_python), "-c", check_script],
+                capture_output=True, text=True,
+                env=self.build_python_env(self.gpu_lib_dir, include_gpu_runtime=True),
+                encoding="utf-8", errors="replace",
+                creationflags=self.subp_flags,
+            )
+        except Exception as e:
+            self.log(f"[ERROR] 執行檢測失敗: {e}")
+            return None
+
+        output = res.stdout.strip()
+        self.log(output)
+        if res.stderr:
+            self.log(f"[DEBUG] 錯誤資訊: {res.stderr.strip()}")
+
+        # ONNX 與 PyTorch 都能用 CUDA 才算就緒；RTX 50 系列的不相容警告只會出現在 stderr
+        torch_cuda_ok = "PyTorch CUDA 是否可用: True" in output
+        is_sm120_incompatible = "sm_120 is not compatible" in res.stderr
+        if "ONNX CUDA 提供者已就緒" in output and torch_cuda_ok and not is_sm120_incompatible:
+            return None
+
+        if "尚未安裝" in output:
+            self.log("\n💡 偵測到核心組件缺失 (Torch 或 ONNX)。")
+            return "一鍵修復", (
+                "偵測到程式尚未安裝「AI 加速組件」或組件損壞。\n\n"
+                "程式需要下載約 1.7GB 的加速庫才能發揮 GPU 效能。\n\n"
+                "是否立即執行「一鍵全自動修復」？"
+            )
+
+        self.log("\n💡 偵測到 CUDA 加速環境配置不完全或不相容。")
+        if is_sm120_incompatible:
+            message = (
+                "偵測到您的 GPU (RTX 50 系列) 與當前 PyTorch 版本不相容。\n\n"
+                "程式需要重新下載支援 Blackwell 架構的運算核心 (CUDA 12.6+)。\n\n"
+                "是否立即執行「一鍵修復」？"
+            )
+        elif torch_cuda_ok:
+            message = (
+                "您的 PyTorch 運作正常，但 ONNX 引擎尚未完全對接。\n\n"
+                "是否讓程式自動嘗試修復 DLL 補丁？"
+            )
+        elif "運算失敗" in output:
+            message = (
+                "偵測到您的 GPU 與當前 AI 組件版本不相容。\n\n"
+                "這通常是因為您的顯示卡太新，需要更新版本的運算核心。\n\n"
+                "是否立即執行「一鍵修復」以下載最新的相容版本？"
+            )
+        else:
+            message = (
+                "偵測到您的系統 PyTorch 無法使用 GPU (當前可能是 CPU 版本)。\n\n"
+                "是否立即執行「一鍵修復」以下載正確的 GPU 版本？"
+            )
+        return "配置 CUDA 加速", message
+
     def _startup_ort_check(self):
         if not self.local_python.exists():
             return

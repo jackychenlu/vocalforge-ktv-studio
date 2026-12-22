@@ -5,15 +5,16 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import customtkinter as ctk
 import subprocess
+from collections.abc import Callable
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import multiprocessing
-from services.task_result import TaskResult
 from services.task_runner import TaskRunner
 from services.ffmpeg_service import FfmpegService
 from services.download_service import DownloadService
 from services.separation_service import SeparationService
 from services.environment_service import EnvironmentService
+from services.workflow_service import CANCELLED, WorkflowService, WorkflowSettings
 
 APP_NAME = "VocalForge KTV Studio"
 APP_VERSION = "2.11.0"
@@ -150,6 +151,15 @@ class VocalForgeStudioApp:
             subp_flags=self.subp_flags,
             env_service=self.env_svc,
             ffmpeg_svc=self.ffmpeg_svc,
+        )
+        self.workflows = WorkflowService(
+            ffmpeg_svc=self.ffmpeg_svc,
+            dl_svc=self.dl_svc,
+            sep_svc=self.sep_svc,
+            settings_fn=self._workflow_settings,
+            log_fn=self.log,
+            progress_fn=self.update_progress,
+            cancel_event=self.cancel_event,
         )
 
         self.yt_url_var = tk.StringVar()
@@ -1057,106 +1067,21 @@ class VocalForgeStudioApp:
             return
         self.is_processing = True
         self.log_area.delete(1.0, tk.END)
-        self.runner.start(self.local_v_batch_process,
+        self.runner.start(self._run_workflow, self.local_v_batch_process,
                           status_text="正在進行批次影片處理...",
                           start_btn=self.start_btn, cancel_btn=self.cancel_btn)
 
-    def local_v_batch_process(self):
-        try:
-            output_dir = self.output_dir_var.get()
-            if not os.path.exists(output_dir):
-                os.makedirs(output_dir)
-            
-            total = len(self.v_list)
-            for i, video_path in enumerate(self.v_list):
-                if not self.is_processing or self.cancel_event.is_set():
-                    self.log("🛑 批次處理已中止。")
-                    break
-                
-                video_stem = Path(video_path).stem
-                self.log(f"\n--- 正在處理 ({i+1}/{total}): {os.path.basename(video_path)} ---")
-                
-                # 更新 Listbox 顯示目前處理中（透過 root.after 確保在主執行緒執行）
-                def _update_listbox(idx=i):
-                    self.v_listbox.selection_clear(0, tk.END)
-                    self.v_listbox.selection_set(idx)
-                    self.v_listbox.see(idx)
-                self.root.after(0, _update_listbox)
-                
-                temp_audio = Path(output_dir) / f"{video_stem}_temp_audio.mp3"
-                
-                # 1. 擷取音訊
-                progress_base = int((i / total) * 100)
-                progress_step = int(100 / total)
-                
-                self.update_progress(progress_base + int(progress_step * 0.1), f"正在擷取音訊 ({i+1}/{total})")
-                self.log("  > 正在從影片擷取音訊...")
-                extract_result = self.ffmpeg_svc.extract_audio(video_path, str(temp_audio))
-                if not extract_result.success:
-                    self.log(f"  ❌ 音訊擷取失敗: {extract_result.error}")
-                    continue
+    def local_v_batch_process(self) -> None:
+        def highlight(index: int) -> None:
+            self.v_listbox.selection_clear(0, tk.END)
+            self.v_listbox.selection_set(index)
+            self.v_listbox.see(index)
 
-                # 2. 執行分離
-                self.update_progress(progress_base + int(progress_step * 0.3), f"正在 AI 分離 ({i+1}/{total})")
-                sep_result = self.sep_svc.run_audio_separator(
-                    str(temp_audio), output_dir,
-                    fmt=self.output_format_var.get(),
-                    device_str=self.device_var.get(),
-                    model=self.model_var.get(),
-                    overlap=float(self.overlap_var.get()),
-                    denoise=self.denoise_var.get(),
-                )
-
-                if sep_result.success:
-                    self.log("  > 正在整理產出檔案...")
-                    voc_file, inst_file = self.sep_svc.consolidate_stems(
-                        str(temp_audio), video_path, output_dir,
-                        fmt=self.output_format_var.get(),
-                    )
-
-                    if voc_file and inst_file:
-                        # 3. 合成 KTV 影片
-                        vfmt = self.video_format_var.get()
-                        self.update_progress(progress_base + int(progress_step * 0.8), f"正在合成 {vfmt.upper()} ({i+1}/{total})")
-                        output_file = Path(output_dir) / f"{video_stem}_KTV.{vfmt}"
-                        vocal_mix = max(0.0, min(1.0, float(self.vocal_mix_var.get()) / 100.0))
-
-                        # 字幕：優先使用手動選擇；否則自動比對影片同名 .srt
-                        manual_sub = self.local_subtitle_var.get().strip()
-                        if manual_sub and os.path.exists(manual_sub):
-                            subtitle_for_video = manual_sub
-                        else:
-                            auto_sub = Path(video_path).parent / f"{video_stem}.srt"
-                            subtitle_for_video = str(auto_sub) if auto_sub.exists() else None
-                        if subtitle_for_video:
-                            self.log(f"  > 套用字幕: {os.path.basename(subtitle_for_video)}")
-
-                        ktv_result = self.ffmpeg_svc.build_ktv_video(
-                            video=video_path, vocal=voc_file, instrumental=inst_file,
-                            subtitle=subtitle_for_video, output=str(output_file), fmt=vfmt,
-                            track_mode=self.audio_track_mode_var.get(),
-                            vocal_mix=vocal_mix,
-                            force_1080p=self.force_1080p_var.get(),
-                        )
-                        if ktv_result.success:
-                            self.log(f"✅ 成功生成 {vfmt.upper()}: {output_file.name}")
-                        else:
-                            self.log(f"❌ {video_stem} MKV 合成失敗。")
-                    else:
-                        self.log(f"❌ {video_stem} 找不到分離後的必要檔案。")
-                else:
-                    self.log(f"❌ {video_stem} 音訊分離失敗。")
-
-            self.update_progress(100, "批次處理完成")
-            self.log("\n✨ 所有影片批次處理任務已結束！")
-            self.root.after(0, lambda: messagebox.showinfo("完成", f"已完成 {total} 個影片的處理！\n檔案已儲存至: {output_dir}"))
-            if os.name == 'nt' and os.path.exists(output_dir):
-                self.root.after(100, lambda: os.startfile(output_dir))
-                
-        except Exception as e:
-            self.log(f"❌ 批次處理中出錯: {str(e)}")
-        finally:
-            self.finish_processing()
+        videos = self.v_list
+        result = self.workflows.local_ktv_batch(
+            videos, on_item=lambda index: self.root.after(0, lambda: highlight(index))
+        )
+        self._notify_done("完成", f"已完成 {len(videos)} 個影片的處理！\n檔案已儲存至: {result.path}", result.path)
 
     def start_pure_download(self):
         """純下載邏輯：不進行 AI 分離與合成"""
@@ -1168,91 +1093,18 @@ class VocalForgeStudioApp:
             return
         self.is_processing = True
         self.log_area.delete(1.0, tk.END)
-        self.runner.start(self.pure_download_process, url,
+        self.runner.start(self._run_workflow, self.pure_download_process, url,
                           status_text="正在下載 YouTube 檔案...",
                           start_btn=self.start_btn, cancel_btn=self.cancel_btn)
 
-    def pure_download_process(self, url):
-        try:
-            output_dir = self.output_dir_var.get()
-            if not os.path.exists(output_dir):
-                os.makedirs(output_dir)
-            dl_type = self.dl_type_var.get()
-            quality  = self.dl_quality_var.get()
-            do_separate = self.dl_do_separate_var.get()
-
-            self.log(f"🚀 開始下載任務 (格式: {dl_type.upper()}，畫質: {quality}，音訊分離: {'是' if do_separate else '否'})...")
-
-            # 預先提取 video_id，讓檔名包含唯一識別碼，避免同名影片撞名或誤拿舊檔
-            video_id = self.dl_svc.extract_youtube_video_id(url) or None
-
-            mp4_result: TaskResult | None = None
-            mp3_result: TaskResult | None = None
-
-            if dl_type in ["both", "mp4"]:
-                self.log("  > 正在下載 MP4...")
-                mp4_result = self.dl_svc.pure_download_file(url, output_dir, "mp4", quality, video_id=video_id)
-
-            if dl_type in ["both", "mp3"]:
-                self.log("  > 正在下載 MP3...")
-                mp3_result = self.dl_svc.pure_download_file(url, output_dir, "mp3", quality, video_id=video_id)
-
-            # 判斷各格式是否成功
-            mp4_ok = (mp4_result.success if mp4_result else True) if dl_type in ["both", "mp4"] else True
-            mp3_ok = (mp3_result.success if mp3_result else True) if dl_type in ["both", "mp3"] else True
-            download_success = mp4_ok and mp3_ok
-
-            # 若已取消，不顯示結果彈窗
-            if self.cancel_event.is_set():
-                self.log("\n🛑 任務已取消。")
-                return
-
-            # 若勾選音訊分離，對 MP3 進行 AI 分離
-            if do_separate and dl_type in ["both", "mp3"]:
-                self.log("\n🎵 開始 AI 音訊分離（人聲／伴奏）...")
-                # 僅使用本次下載回傳的明確路徑，避免拿到輸出資料夾內的舊 MP3。
-                target_mp3 = None
-                if mp3_result and mp3_result.success and mp3_result.path:
-                    target_mp3 = mp3_result.path
-
-                if target_mp3:
-                    self.log(f"  > 正在分離: {Path(target_mp3).name}")
-                    sep_result = self.sep_svc.run_audio_separator(
-                        target_mp3, output_dir,
-                        fmt=self.dl_sep_format_var.get(),
-                        device_str=self.device_var.get(),
-                        model=self.dl_sep_model_var.get(),
-                        overlap=float(self.overlap_var.get()),
-                        denoise=self.denoise_var.get(),
-                    )
-                    if sep_result.success:
-                        self.log("  ✅ 音訊分離完成！")
-                    else:
-                        self.log("  ❌ 音訊分離失敗，請檢查日誌。")
-                else:
-                    self.log("  ⚠️ 找不到剛下載的 MP3 檔案，跳過音訊分離。")
-            elif do_separate and dl_type == "mp4":
-                self.log("\n⚠️ 音訊分離需要 MP3 檔案。請選擇「MP3 + MP4」或「僅 MP3」以啟用分離。")
-
-            if download_success:
-                self.log("\n✅ 所有任務已全部完成！")
-                self.root.after(0, lambda: messagebox.showinfo(
-                    "完成", "YouTube 下載" + ("及音訊分離" if do_separate else "") + "成功！"))
-                if os.name == 'nt' and os.path.exists(output_dir):
-                    self.root.after(100, lambda: os.startfile(output_dir))
-            else:
-                failed = []
-                if not mp4_ok:
-                    failed.append("MP4")
-                if not mp3_ok:
-                    failed.append("MP3")
-                self.log(f"\n⚠️ 部分任務未完成：{', '.join(failed)} 下載失敗，請查看日誌。")
-                self.root.after(0, lambda: messagebox.showwarning(
-                    "部分失敗", f"以下項目下載失敗：{', '.join(failed)}\n請查看日誌。"))
-        except Exception as e:
-            self.log(f"❌ 下載過程中出錯: {str(e)}")
-        finally:
-            self.finish_processing()
+    def pure_download_process(self, url: str) -> None:
+        result = self.workflows.pure_download(url)
+        if result.success:
+            separated = "及音訊分離" if self.dl_do_separate_var.get() else ""
+            self._notify_done("完成", f"YouTube 下載{separated}成功！", result.path)
+        elif result.error != CANCELLED:
+            self.root.after(0, lambda: messagebox.showwarning(
+                "部分失敗", f"以下項目下載失敗：{result.error}\n請查看日誌。"))
 
     def quick_paste_url(self, event):
         """點擊輸入框時，若剪貼簿包含新的 YouTube 網址，則自動更新貼上"""
@@ -1426,131 +1278,10 @@ class VocalForgeStudioApp:
                 self.check_components(prompt=True)
             return
 
-        gpu_lib_dir = self.gpu_lib_dir
-        env = self.env_svc.build_python_env(gpu_lib_dir, include_gpu_runtime=True)
-        gpu_lib_dir_posix = str(gpu_lib_dir).replace("\\", "/")
-
-        check_script = f"""
-import sys, os
-# 使用正斜線避免 Windows 轉義問題
-target_lib = r'{gpu_lib_dir_posix}'
-sys.path.insert(0, target_lib)
-
-# 動態加入所有 NVIDIA 相關 DLL 目錄
-if hasattr(os, 'add_dll_directory'):
-    for root, dirs, files in os.walk(target_lib):
-        if 'bin' in dirs or 'lib' in dirs:
-            for d in ['bin', 'lib']:
-                p = os.path.join(root, d)
-                if os.path.isdir(p):
-                    try: os.add_dll_directory(p)
-                    except Exception: pass
-
-libs_found =[]
-
-try:
-    import onnxruntime as ort
-    libs_found.append('onnxruntime')
-    print(f'[OK] ONNX Runtime 版本: {{ort.__version__}}')
-    providers = ort.get_available_providers()
-    print(f'[OK] 可用運算提供者 (Providers): {{providers}}')
-    
-    if 'CUDAExecutionProvider' in providers:
-        print('[SUCCESS] ONNX CUDA 提供者已就緒')
-    else:
-        print('[INFO] ONNX 找不到 CUDA 提供者')
-except ImportError:
-    print(f'[ERROR] 尚未安裝 onnxruntime 套件 (搜尋路徑: {{target_lib}})')
-except Exception as e:
-    err_str = str(e)
-    if 'DLL' in err_str or 'dll' in err_str or '初始化' in err_str or 'initialization routine' in err_str:
-        print('[ERROR] onnxruntime DLL 載入失敗：安裝的是 GPU 版本但缺少 CUDA 環境')
-        print('[HINT] 請點擊「一鍵修復/初始化環境」重新安裝正確版本')
-    else:
-        print(f'[ERROR] ONNX 檢測出錯: {{err_str}}')
-
-try:
-    import torch
-    libs_found.append('torch')
-    print(f'[OK] PyTorch 版本: {{torch.__version__}}')
-    print(f'[DEBUG] PyTorch 路徑: {{torch.__file__}}')
-    if torch.cuda.is_available():
-        try:
-            # 嘗試進行一個簡單的運算以確保算力相容
-            test_tensor = torch.zeros(1).cuda()
-            print(f'[OK] PyTorch CUDA 是否可用: True')
-            print(f'[OK] 偵測到 GPU: {{torch.cuda.get_device_name(0)}}')
-        except Exception as e:
-            print(f'[ERROR] PyTorch 雖然偵測到 CUDA，但運算失敗 (可能是算力不相容): {{str(e)}}')
-    else:
-        if "+cpu" in torch.__version__:
-            print('[INFO] 當前安裝的是 PyTorch CPU 版本，無法使用 GPU 加速')
-        else:
-            print('[INFO] PyTorch 偵測不到 CUDA，請檢查驅動程式')
-except ImportError:
-    print('[ERROR] 尚未安裝 torch 套件')
-except Exception as e:
-    print(f'[ERROR] PyTorch 檢測出錯: {{str(e)}}')
-
-if not libs_found:
-    print('[STATUS] 核心 AI 套件尚未安裝')
-"""
-        try:
-            res = subprocess.run([str(self.local_python), "-c", check_script], 
-                                 capture_output=True, text=True, env=env, 
-                                 encoding='utf-8', errors='replace',
-                                 creationflags=self.subp_flags)
-            stdout_str = res.stdout.strip() if res.stdout else ""
-            self.log(stdout_str)
-            if res.stderr:
-                self.log(f"[DEBUG] 錯誤資訊: {res.stderr.strip()}")
-            
-            # 檢測是否有安裝必要的 Python 套件
-            libs_installed = "onnxruntime" in stdout_str and "torch" in stdout_str
-            
-            # 檢測 CUDA 是否可用 (必須 ONNX 和 PyTorch 兩者都就緒才算完全 ready)
-            # 針對 RTX 50 系列 (sm_120)，如果 stderr 含有不相容警告，也視為未就緒
-            is_sm120_incompatible = "sm_120 is not compatible" in res.stderr
-            
-            cuda_ready = ("ONNX CUDA 提供者已就緒" in stdout_str) and \
-                         ("PyTorch CUDA 是否可用: True" in stdout_str) and \
-                         (not is_sm120_incompatible)
-            
-            if not cuda_ready:
-                if not libs_installed:
-                    self.log("\n💡 偵測到核心組件缺失 (Torch 或 ONNX)。")
-                    msg = ("偵測到程式尚未安裝「AI 加速組件」或組件損壞。\n\n"
-                           "程式需要下載約 1.7GB 的加速庫才能發揮 GPU 效能。\n\n"
-                           "是否立即執行「一鍵全自動修復」？")
-                    if messagebox.askyesno("一鍵修復", msg):
-                        self._start_async_setup()
-                    return
-                else:
-                    # 如果套件已安裝但無法使用 CUDA
-                    self.log("\n💡 偵測到 CUDA 加速環境配置不完全或不相容。")
-                    if is_sm120_incompatible:
-                        msg = ("偵測到您的 GPU (RTX 50 系列) 與當前 PyTorch 版本不相容。\n\n"
-                               "程式需要重新下載支援 Blackwell 架構的運算核心 (CUDA 12.6+)。\n\n"
-                               "是否立即執行「一鍵修復」？")
-                    elif "PyTorch CUDA 是否可用: True" in stdout_str:
-                        msg = ("您的 PyTorch 運作正常，但 ONNX 引擎尚未完全對接。\n\n"
-                               "是否讓程式自動嘗試修復 DLL 補丁？")
-                    else:
-                        if "運算失敗" in stdout_str:
-                            msg = ("偵測到您的 GPU 與當前 AI 組件版本不相容。\n\n"
-                                   "這通常是因為您的顯示卡太新，需要更新版本的運算核心。\n\n"
-                                   "是否立即執行「一鍵修復」以下載最新的相容版本？")
-                        else:
-                            msg = ("偵測到您的系統 PyTorch 無法使用 GPU (當前可能是 CPU 版本)。\n\n"
-                                   "是否立即執行「一鍵修復」以下載正確的 GPU 版本？")
-                    
-                    if messagebox.askyesno("配置 CUDA 加速", msg):
-                        self._start_async_setup()
-
-        except Exception as e:
-            self.log(f"[ERROR] 執行檢測失敗: {str(e)}")
-        
+        suggestion = self.env_svc.diagnose_gpu()
         self.log("--- [檢測結束] ---\n")
+        if suggestion and messagebox.askyesno(*suggestion):
+            self._start_async_setup()
 
     def _start_async_setup(self, install_mode: str = "auto"):
         self.runner.start(
@@ -1627,7 +1358,7 @@ if not libs_found:
 
         self.is_processing = True
         self.log_area.delete(1.0, tk.END)
-        self.runner.start(self.batch_process,
+        self.runner.start(self._run_workflow, self.batch_process,
                           status_text="正在處理中...",
                           start_btn=self.start_btn, cancel_btn=self.cancel_btn)
 
@@ -1650,113 +1381,49 @@ if not libs_found:
 
         self.is_processing = True
         self.log_area.delete(1.0, tk.END)
-        self.runner.start(self.yt_process, url,
+        self.runner.start(self._run_workflow, self.yt_process, url,
                           status_text="正在從 YouTube 下載並處理...",
                           start_btn=self.start_btn, cancel_btn=self.cancel_btn)
 
-    def yt_process(self, url):
+    def yt_process(self, url: str) -> None:
+        result = self.workflows.youtube_ktv(url)
+        if result.success:
+            self._notify_done("成功", f"YouTube 處理完成！\n檔案已儲存至: {result.path}", result.path)
+
+    def _workflow_settings(self) -> WorkflowSettings:
+        return WorkflowSettings(
+            output_dir=self.output_dir_var.get(),
+            output_format=self.output_format_var.get(),
+            device=self.device_var.get(),
+            model=self.model_var.get(),
+            overlap=float(self.overlap_var.get()),
+            denoise=self.denoise_var.get(),
+            video_format=self.video_format_var.get(),
+            track_mode=self.audio_track_mode_var.get(),
+            vocal_mix=max(0.0, min(1.0, float(self.vocal_mix_var.get()) / 100.0)),
+            force_1080p=self.force_1080p_var.get(),
+            subtitle_mode=self.yt_subtitle_mode_var.get() if self.yt_cc_var.get() else "none",
+            local_subtitle=self.local_subtitle_var.get(),
+            download_type=self.dl_type_var.get(),
+            download_quality=self.dl_quality_var.get(),
+            separate_download=self.dl_do_separate_var.get(),
+            download_sep_format=self.dl_sep_format_var.get(),
+            download_sep_model=self.dl_sep_model_var.get(),
+        )
+
+    def _run_workflow(self, process: Callable[..., None], *args) -> None:
+        """在背景執行緒執行流程；無論成敗都還原介面狀態。"""
         try:
-            output_dir = self.output_dir_var.get()
-            Path(output_dir).mkdir(parents=True, exist_ok=True)
-            self.dl_svc.last_downloaded_subtitle = None
-            subtitle_mode = self.yt_subtitle_mode_var.get() if self.yt_cc_var.get() else "none"
-
-            self.log(f"--- 正在處理 YouTube 影片: {url} ---")
-            self.update_progress(10, "正在獲取影片資訊")
-            if subtitle_mode == "srt_only":
-                self.log("📝 字幕模式：只抓 SRT，不封裝進成品")
-            elif subtitle_mode == "mux":
-                self.log("📝 字幕模式：抓字幕並合成到成品")
-
-            # 1. 僅下載 MP4 (影像+音訊)，節省頻寬
-            video_file = self.dl_svc.download_youtube(
-                url,
-                output_dir,
-                mode="mp4",
-                download_subtitles=(subtitle_mode in ("srt_only", "mux")),
-            )
-
-            if not video_file:
-                self.log("❌ YouTube 影片下載失敗。")
-                return
-
-            # 2. 從 MP4 中擷取 MP3 音訊進行分離，避免二次下載
-            self.update_progress(30, "正在從影片擷取音訊")
-            self.log("  > 正在從下載的影片中擷取音訊...")
-            video_path = Path(video_file)
-            audio_file = str(video_path.parent / f"{video_path.stem}_audio.mp3")
-
-            extract_result = self.ffmpeg_svc.extract_audio(video_file, audio_file)
-            if not extract_result.success:
-                self.log(f"  ❌ 音訊擷取失敗: {extract_result.error}")
-                return
-            self.log(f"  ✅ 音訊擷取完成: {os.path.basename(audio_file)}")
-
-            self.update_progress(40, "正在分離人聲與伴奏")
-
-            # 3. 執行分離
-            sep_result = self.sep_svc.run_audio_separator(
-                audio_file, output_dir,
-                fmt=self.output_format_var.get(),
-                device_str=self.device_var.get(),
-                model=self.model_var.get(),
-                overlap=float(self.overlap_var.get()),
-                denoise=self.denoise_var.get(),
-            )
-
-            if sep_result.success:
-                self.log("📦 正在整理並重新命名產出檔案...")
-                voc_file, inst_file = self.sep_svc.consolidate_stems(
-                    audio_file, video_file, output_dir,
-                    fmt=self.output_format_var.get(),
-                )
-
-                if voc_file and inst_file:
-                    # 4. 合成 KTV 影片
-                    vfmt = self.video_format_var.get()
-                    self.update_progress(80, f"正在合成 {vfmt.upper()} 伴唱帶")
-                    output_file = Path(output_dir) / f"{Path(video_file).stem}_KTV.{vfmt}"
-                    subtitle_for_mux = self.dl_svc.last_downloaded_subtitle if subtitle_mode == "mux" else None
-                    vocal_mix = max(0.0, min(1.0, float(self.vocal_mix_var.get()) / 100.0))
-                    ktv_result = self.ffmpeg_svc.build_ktv_video(
-                        video=video_file, vocal=voc_file, instrumental=inst_file,
-                        subtitle=subtitle_for_mux, output=str(output_file),
-                        fmt=vfmt, track_mode=self.audio_track_mode_var.get(),
-                        vocal_mix=vocal_mix, force_1080p=self.force_1080p_var.get(),
-                    )
-
-                    if ktv_result.success:
-                        self.log(f"✅ 成功生成 {vfmt.upper()} 伴唱帶: {output_file.name}")
-                        if self.dl_svc.last_downloaded_subtitle:
-                            if subtitle_for_mux and vfmt.upper() == "MKV":
-                                # 字幕已封裝進 MKV，刪除旁掛 SRT 避免播放器重複載入兩條字幕
-                                srt_path = self.dl_svc.last_downloaded_subtitle
-                                try:
-                                    if os.path.exists(srt_path):
-                                        os.remove(srt_path)
-                                        self.log(f"  🗑️ 字幕已封裝於 MKV 內，移除旁掛 SRT：{os.path.basename(srt_path)}")
-                                except Exception:
-                                    pass
-                                self.dl_svc.last_downloaded_subtitle = None
-                            else:
-                                self.dl_svc.last_downloaded_subtitle = self.dl_svc.align_subtitle_filename(
-                                    self.dl_svc.last_downloaded_subtitle, str(output_file)
-                                )
-                        self.update_progress(100, "處理完成")
-                        self.root.after(0, lambda: messagebox.showinfo("成功", f"YouTube 處理完成！\n檔案已儲存至: {output_dir}"))
-                        if os.name == 'nt' and os.path.exists(output_dir):
-                            self.root.after(100, lambda: os.startfile(output_dir))
-                    else:
-                        self.log("❌ MKV 合成失敗。")
-                else:
-                    self.log("❌ 找不到分離後的必要檔案 (人聲或伴奏)。")
-            else:
-                self.log("❌ 音訊分離失敗。")
-
+            process(*args)
         except Exception as e:
-            self.log(f"❌ 處理過程中發生未預期錯誤: {str(e)}")
+            self.log(f"❌ 處理過程中發生未預期錯誤: {e}")
         finally:
             self.finish_processing()
+
+    def _notify_done(self, title: str, message: str, output_dir: str | None) -> None:
+        self.root.after(0, lambda: messagebox.showinfo(title, message))
+        if os.name == 'nt' and output_dir and os.path.exists(output_dir):
+            self.root.after(100, lambda: os.startfile(output_dir))
 
     def finish_processing(self):
         self.is_processing = False
@@ -1774,45 +1441,11 @@ if not libs_found:
             return
         self.runner.cancel()
 
-    def batch_process(self):
-        total = len(self.file_list)
-        output_dir = self.output_dir_var.get()
-        try:
-            Path(output_dir).mkdir(parents=True, exist_ok=True)
-            for i, input_file in enumerate(self.file_list):
-                if self.cancel_event.is_set():
-                    self.log("🛑 批次分離已中止。")
-                    break
-                if not os.path.exists(input_file):
-                    self.log(f"⚠️ 找不到檔案: {input_file}")
-                    continue
-
-                self.log(f"--- 正在處理 ({i+1}/{total}): {os.path.basename(input_file)} ---")
-                self.update_progress(int(i / total * 100), f"正在處理 {i+1}/{total}")
-
-                sep_result = self.sep_svc.run_audio_separator(
-                    input_file, output_dir,
-                    fmt=self.output_format_var.get(),
-                    device_str=self.device_var.get(),
-                    model=self.model_var.get(),
-                    overlap=float(self.overlap_var.get()),
-                    denoise=self.denoise_var.get(),
-                )
-
-                if sep_result.success:
-                    self.log(f"✅ 檔案處理完成: {os.path.basename(input_file)}")
-                else:
-                    self.log(f"❌ 檔案處理失敗: {os.path.basename(input_file)}，請檢查上方日誌。")
-
-            if not self.cancel_event.is_set():
-                self.update_progress(100, "全部完成")
-                self.root.after(0, lambda: messagebox.showinfo("成功", f"批次處理完成！\n已處理 {total} 個檔案。"))
-                if os.name == 'nt' and os.path.exists(output_dir):
-                    self.root.after(100, lambda: os.startfile(output_dir))
-        except Exception as e:
-            self.log(f"❌ 批次分離過程出錯: {str(e)}")
-        finally:
-            self.finish_processing()
+    def batch_process(self) -> None:
+        files = self.file_list
+        result = self.workflows.separate_batch(files)
+        if result.success:
+            self._notify_done("成功", f"批次處理完成！\n已處理 {len(files)} 個檔案。", result.path)
 
 if __name__ == "__main__":
     root = ctk.CTk()
