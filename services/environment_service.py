@@ -222,7 +222,7 @@ except Exception as e:
             with open(pth_file, "r") as f:
                 lines = f.readlines()
 
-            lines = [l.strip() for l in lines if l.strip()]
+            lines = [line.strip() for line in lines if line.strip()]
             removed_legacy = False
             legacy_entries = {"..\\ai_libraries", "..\\ai_libraries_gpu"}
             filtered_lines = []
@@ -333,7 +333,7 @@ except Exception as e:
                 err_msg = str(e)
                 self.log(f"⚠️ 來源 {attempt} 下載失敗: {err_msg}")
                 if "No such file or directory" in err_msg:
-                    self.log(f"   ⚠️ 寫入路徑失敗，目標目錄可能在下載過程中消失或被鎖定。")
+                    self.log("   ⚠️ 寫入路徑失敗，目標目錄可能在下載過程中消失或被鎖定。")
                     self.log(f"   目標路徑: {zip_path}")
                 zip_path.unlink(missing_ok=True)
                 if attempt < len(py_urls):

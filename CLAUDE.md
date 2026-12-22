@@ -9,9 +9,12 @@
 # 啟動應用程式
 py vocalforge_ktv_studio.py
 
-# Lint（排除 runtime 與 vendor 目錄）
-py -m ruff check . --exclude runtime_python,ai_libraries,ai_libraries_gpu,ai_models,engine_ffmpeg,output,build,dist
-py -m ruff format . --check --exclude runtime_python,ai_libraries,ai_libraries_gpu,ai_models,engine_ffmpeg,output,build,dist
+# 測試
+py -m pytest tests -q
+
+# Lint（規則與排除目錄定義於 ruff.toml）
+py -m ruff check .
+py -m ruff format . --check
 
 # 靜態型別檢查
 py -m pyright vocalforge_ktv_studio.py services/

@@ -194,7 +194,7 @@ class FfmpegService:
         result = self._run(cmd, "KTV")
         if result.returncode != 0:
             # Surface the last meaningful FFmpeg error line
-            err_lines = [l for l in result.stderr.splitlines() if l.strip()]
+            err_lines = [line for line in result.stderr.splitlines() if line.strip()]
             err_msg = err_lines[-1] if err_lines else f"exit code {result.returncode}"
             self.log(f"  ❌ {vfmt} 合成出錯: {err_msg[:200]}")
             return TaskResult(success=False, error=err_msg)

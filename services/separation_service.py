@@ -44,6 +44,21 @@ class SeparationService:
             stem = stem[:-1]
         return stem.strip() or "audio"
 
+    @staticmethod
+    def _separator_suffix(filename: str, source_stem: str) -> str | None:
+        """回傳檔名中接在來源主檔名後面的部分；不是由該來源產生的檔案則回傳 None。
+
+        audio-separator 會改寫輸出檔名（合併連續底線、去掉頭尾的底線與句點），
+        所以檔名含 "__" 或以 "_" 開頭時，輸出檔不會以原本的主檔名開頭。
+        """
+        if filename.startswith(source_stem):
+            return filename[len(source_stem):]
+        rewritten = re.sub(r'[<>:"/\\|?*]', "_", source_stem)
+        rewritten = re.sub(r"_+", "_", rewritten).strip("_. ")
+        if filename.startswith(f"{rewritten}_("):
+            return filename[len(rewritten):]
+        return None
+
     def run_audio_separator(
         self,
         input_file: str,
@@ -123,9 +138,9 @@ main()
                         "_(Bass)", "_(Drums)", "_(Other)"]
             try:
                 for fname in os.listdir(str(out_path)):
-                    if fname.startswith(input_stem) and fname.endswith(f".{fmt}"):
-                        if any(kw in fname for kw in keywords):
-                            return True
+                    suffix = self._separator_suffix(fname, input_stem)
+                    if suffix and fname.endswith(f".{fmt}") and any(kw in suffix for kw in keywords):
+                        return True
             except Exception:
                 pass
             return False
@@ -187,11 +202,9 @@ main()
                     else:
                         self.log("💡 這通常代表模型檔下載不完整、版本不相容，或內容已被替換。")
                     if not is_demucs and model_name != fallback_model:
-                        if not is_retry:
-                            self.log(f"🔁 將自動改用 `{fallback_model}` 再重試一次...")
-                            return False, "retry_with_demucs"
-                    else:
-                        self.log("💡 可改用 `htdemucs.yaml` 或 `htdemucs_ft.yaml` 進行分離。")
+                        self.log(f"🔁 將自動改用 `{fallback_model}` 再重試一次...")
+                        return False, "retry_with_demucs"
+                    self.log("💡 可改用 `htdemucs.yaml` 或 `htdemucs_ft.yaml` 進行分離。")
                     return False, "unsupported_model"
 
                 return False, "process_failed"
@@ -229,9 +242,14 @@ main()
         voc_final = out_path / f"{safe_stem}_vocals.{fmt}"
         inst_final = out_path / f"{safe_stem}_instrumental.{fmt}"
 
+        def has_stem_tag(f: Path, tags: list[str]) -> bool:
+            # 歌名本身可能含有 Piano、(Vocals) 等字樣，只比對 audio-separator 附加在檔名後面的部分
+            suffix = self._separator_suffix(f.name, audio_stem)
+            return suffix is not None and f.suffix == f".{fmt}" and any(tag in suffix for tag in tags)
+
         # 1. 尋找人聲
         for f in out_path.iterdir():
-            if f.name.startswith(audio_stem) and "(Vocals)" in f.name and f.suffix == f".{fmt}":
+            if has_stem_tag(f, ["(Vocals)"]):
                 if voc_final.exists():
                     os.remove(voc_final)
                 f.rename(voc_final)
@@ -240,7 +258,7 @@ main()
         # 2. 尋找伴奏 (MDX 模式)
         found_inst = False
         for f in out_path.iterdir():
-            if f.name.startswith(audio_stem) and any(x in f.name for x in ["(Instrumental)", "(No Vocals)"]) and f.suffix == f".{fmt}":
+            if has_stem_tag(f, ["(Instrumental)", "(No Vocals)"]):
                 if inst_final.exists():
                     os.remove(inst_final)
                 f.rename(inst_final)
@@ -255,7 +273,7 @@ main()
                 "_Bass", "_Drums", "_Other", "_Guitar", "_Piano",
             ]
             for f in out_path.iterdir():
-                if f.name.startswith(audio_stem) and any(tag in f.name for tag in tags) and f.suffix == f".{fmt}":
+                if has_stem_tag(f, tags):
                     stems_to_merge.append(f)
 
             if stems_to_merge:
@@ -271,7 +289,7 @@ main()
         # 4. 清理暫存檔
         self.log("🧹 正在清理暫存檔案...")
         for f in out_path.iterdir():
-            if f.name.startswith(audio_stem):
+            if self._separator_suffix(f.name, audio_stem) is not None:
                 try:
                     f.unlink()
                 except Exception as e:

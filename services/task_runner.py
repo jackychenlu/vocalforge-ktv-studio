@@ -1,8 +1,15 @@
+from __future__ import annotations
+
 import subprocess
 import threading
-import tkinter as tk
-from tkinter import messagebox
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
+
+if TYPE_CHECKING:
+    import tkinter as tk
+
+    import customtkinter as ctk
+
+    Button = tk.Button | ctk.CTkButton
 
 
 class TaskRunner:
@@ -36,8 +43,8 @@ class TaskRunner:
         target_fn: Callable,
         *args,
         status_text: str = "處理中...",
-        start_btn: tk.Widget | None = None,
-        cancel_btn: tk.Widget | None = None,
+        start_btn: Button | None = None,
+        cancel_btn: Button | None = None,
     ) -> bool:
         """啟動背景任務。若已有任務執行中則忽略並回傳 False。"""
         if self.is_running:
@@ -45,9 +52,9 @@ class TaskRunner:
         self.is_running = True
         self.cancel_event.clear()
         if start_btn:
-            start_btn.config(state=tk.DISABLED)
+            start_btn.configure(state="disabled")
         if cancel_btn:
-            cancel_btn.config(state=tk.NORMAL)
+            cancel_btn.configure(state="normal")
         self._status(status_text, "orange")
 
         def _run():
@@ -81,14 +88,14 @@ class TaskRunner:
 
     def _finish(
         self,
-        start_btn: tk.Widget | None,
-        cancel_btn: tk.Widget | None,
+        start_btn: Button | None,
+        cancel_btn: Button | None,
     ) -> None:
         self.is_running = False
         self.cancel_event.clear()
         self.current_process = None
         if start_btn:
-            self.root.after(0, lambda: start_btn.config(state=tk.NORMAL))
+            self.root.after(0, lambda: start_btn.configure(state="normal"))
         if cancel_btn:
-            self.root.after(0, lambda: cancel_btn.config(state=tk.DISABLED))
+            self.root.after(0, lambda: cancel_btn.configure(state="disabled"))
         self._status("準備就緒", "green")

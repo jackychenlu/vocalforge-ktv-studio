@@ -1,5 +1,20 @@
 # Changelog
 
+## 未發布
+
+### 修正
+
+- MDX 模型不相容時會真的改用 `htdemucs.yaml` 重試（原本引用不存在的變數而中止）。
+- 歌名含有 Piano、Bass、(Vocals) 等字樣時，不再把原始音檔混進伴奏或誤認成人聲。
+- 檔名含連續底線或以底線開頭時（YouTube 影片 ID 可能如此），能找到 audio-separator 改寫過檔名的輸出。
+- 清洗字幕時保留 `I <3 you` 這類文字，不再連同時間軸一起刪除。
+- 純下載分頁補上 yt-dlp 的 `--remote-components ejs:github`。
+
+### 開發
+
+- 新增下載、分離、合成與任務管理的測試，不需要 GUI、網路或 AI 模型。
+- 新增 GitHub Actions：在 Windows 上執行 pytest 與 ruff；ruff 規則寫在 `ruff.toml`。
+
 ## 2.11.0
 
 架構重構版。主程式由單一 3300 行大類別拆分為服務層架構。
