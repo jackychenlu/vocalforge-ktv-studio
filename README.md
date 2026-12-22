@@ -80,6 +80,8 @@ py -m pip install pytest
 py -m pytest tests -q
 ```
 
+測試不需要 GUI、網路或 AI 模型。實際合成影片的測試需要 PATH 中有 `ffmpeg` 與 `ffprobe`，找不到時會略過。
+
 ## 授權
 
 MIT，見 [LICENSE](LICENSE)。第三方元件（FFmpeg、yt-dlp、audio-separator 等）依各自授權。

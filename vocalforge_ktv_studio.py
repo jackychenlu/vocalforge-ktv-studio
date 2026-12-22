@@ -2,7 +2,7 @@ import logging
 import os
 import sys
 import tkinter as tk
-from tkinter import filedialog, messagebox, scrolledtext, ttk
+from tkinter import filedialog, messagebox, ttk
 import customtkinter as ctk
 import subprocess
 from logging.handlers import RotatingFileHandler
@@ -66,7 +66,7 @@ class VocalForgeStudioApp:
             if old_p.exists() and not new_p.exists():
                 try:
                     old_p.rename(new_p)
-                except Exception as e:
+                except Exception:
                     pass  # 資料夾遷移失敗不中斷啟動，通常是權限問題
 
         # 定義全外部目錄 (與 gui_app_2.py 完全共用)
@@ -90,7 +90,7 @@ class VocalForgeStudioApp:
         if hasattr(os, 'add_dll_directory'):
             try:
                 os.add_dll_directory(str(self.bin_dir))
-            except Exception as e:
+            except Exception:
                 pass  # Windows 版本過舊或路徑無效時忽略
         
         os.environ["PYTHONPATH"] = str(self.lib_dir)
@@ -1053,7 +1053,8 @@ class VocalForgeStudioApp:
         if not self.v_list:
             messagebox.showwarning("警告", "請先加入影片檔案！")
             return
-        if self.is_processing: return
+        if self.is_processing:
+            return
         self.is_processing = True
         self.log_area.delete(1.0, tk.END)
         self.runner.start(self.local_v_batch_process,
@@ -1063,7 +1064,8 @@ class VocalForgeStudioApp:
     def local_v_batch_process(self):
         try:
             output_dir = self.output_dir_var.get()
-            if not os.path.exists(output_dir): os.makedirs(output_dir)
+            if not os.path.exists(output_dir):
+                os.makedirs(output_dir)
             
             total = len(self.v_list)
             for i, video_path in enumerate(self.v_list):
@@ -1162,7 +1164,8 @@ class VocalForgeStudioApp:
         if not url:
             messagebox.showwarning("警告", "請輸入 YouTube 網址！")
             return
-        if self.is_processing: return
+        if self.is_processing:
+            return
         self.is_processing = True
         self.log_area.delete(1.0, tk.END)
         self.runner.start(self.pure_download_process, url,
@@ -1381,7 +1384,8 @@ class VocalForgeStudioApp:
 
     def browse_output_dir(self):
         directory = filedialog.askdirectory()
-        if directory: self.output_dir_var.set(directory)
+        if directory:
+            self.output_dir_var.set(directory)
 
     def update_status(self, text, color="blue"):
         self.root.after(0, lambda: self._safe_update_status(text, color))
@@ -1498,7 +1502,8 @@ if not libs_found:
                                  creationflags=self.subp_flags)
             stdout_str = res.stdout.strip() if res.stdout else ""
             self.log(stdout_str)
-            if res.stderr: self.log(f"[DEBUG] 錯誤資訊: {res.stderr.strip()}")
+            if res.stderr:
+                self.log(f"[DEBUG] 錯誤資訊: {res.stderr.strip()}")
             
             # 檢測是否有安裝必要的 Python 套件
             libs_installed = "onnxruntime" in stdout_str and "torch" in stdout_str
@@ -1564,7 +1569,8 @@ if not libs_found:
         if not self.file_list:
             messagebox.showwarning("警告", "請先加入音檔！")
             return
-        if self.is_processing: return
+        if self.is_processing:
+            return
 
         # 如果選用 GPU 但環境尚未檢測或不完全，先提示檢測
         if self.device_var.get() == "gpu":
@@ -1589,7 +1595,8 @@ if not libs_found:
         if not url:
             messagebox.showwarning("警告", "請輸入 YouTube 網址！")
             return
-        if self.is_processing: return
+        if self.is_processing:
+            return
 
         # 如果選用 GPU 但環境尚未檢測或不完全，先提示檢測
         if self.device_var.get() == "gpu":
@@ -1716,8 +1723,8 @@ if not libs_found:
         self.runner.current_process = None
         self._current_process = None
         self.cancel_event.clear()
-        self.root.after(0, lambda: self.start_btn.config(state=tk.NORMAL))
-        self.root.after(0, lambda: self.cancel_btn.config(state=tk.DISABLED))
+        self.root.after(0, lambda: self.start_btn.configure(state=tk.NORMAL))
+        self.root.after(0, lambda: self.cancel_btn.configure(state=tk.DISABLED))
         self.update_status("準備就緒", "green")
 
     def cancel_processing(self):

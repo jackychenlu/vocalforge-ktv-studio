@@ -69,7 +69,6 @@ class DownloadService:
             return [str(ytdlp_exe)]
         ytdlp_main = self.lib_dir / "yt_dlp" / "__main__.py"
         if ytdlp_main.exists():
-            from pathlib import Path as _P
             local_python = self.py_dir / "python.exe"
             return [str(local_python), str(ytdlp_main)]
         local_python = self.py_dir / "python.exe"
@@ -130,13 +129,14 @@ class DownloadService:
 
             # count artifact types for the report
             timing_tags = re.findall(r"<\d{2}:\d{2}:\d{2}[.,]\d+>", raw)
-            html_tags   = re.findall(r"<[^>]+>", raw)
+            html_tags   = re.findall(r"</?[a-zA-Z][^<>\n]*>", raw)
             entities    = re.findall(r"&(?:[a-zA-Z]+|#\d+);", raw)
 
             # strip inline word-timing timestamps: <00:00:01.840>
             cleaned = re.sub(r"<\d{2}:\d{2}:\d{2}[.,]\d+>", "", raw)
-            # strip all HTML/XML tags: <c>, </c>, <i>, <b>, <font ...>, etc.
-            cleaned = re.sub(r"<[^>]+>", "", cleaned)
+            # strip HTML/XML tags: <c>, </c>, <i>, <b>, <font ...>, etc.
+            # 標籤必須以字母開頭且不跨行，否則 "I <3 you" 會連同後面的時間軸一起被刪掉
+            cleaned = re.sub(r"</?[a-zA-Z][^<>\n]*>", "", cleaned)
             # decode HTML entities: &amp; &#39; &lt; etc.
             cleaned = _html.unescape(cleaned)
             # collapse runs of 3+ blank lines
@@ -431,7 +431,7 @@ class DownloadService:
             "--ffmpeg-location", str(self.bin_dir),
             "--encoding", "utf-8",
             "--progress",
-        ] + self._get_cookie_opts()
+        ] + self._get_ytdlp_js_runtime_opts() + self._get_cookie_opts()
 
         if video_id:
             out_template = os.path.join(output_dir, f"%(title).80s_{video_id}.%(ext)s")
@@ -518,7 +518,7 @@ class DownloadService:
                     self.log(f"  ✅ {file_type.upper()} 檔案已存在，直接使用：{matching_files[0].name}")
                     return TaskResult(success=True, path=str(matching_files[0]))
             self.log(f"  ⚠️ yt-dlp 回報成功但在輸出目錄找不到新的 {ext.upper()} 檔案。")
-            self.log(f"     可能原因：ffmpeg 未安裝／路徑錯誤、格式合併失敗，請查看上方日誌。")
+            self.log("     可能原因：ffmpeg 未安裝／路徑錯誤、格式合併失敗，請查看上方日誌。")
             return TaskResult(success=False, error="yt-dlp 回報成功但找不到輸出檔")
         else:
             self.log(f"  ❌ {file_type.upper()} 下載失敗（代碼: {process.returncode}）。")
