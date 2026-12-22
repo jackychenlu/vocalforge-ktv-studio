@@ -139,6 +139,8 @@ class VocalForgeStudioApp:
             set_device_fn=lambda v: self.device_var.set(v) if hasattr(self, "device_var") else None,
             get_is_processing_fn=lambda: self.is_processing,
             start_setup_fn=self._start_async_setup,
+            confirm_fn=messagebox.askyesno,
+            choose_install_mode_fn=self._ask_install_mode,
         )
         self.sep_svc = SeparationService(
             local_python=self.local_python,
@@ -1557,6 +1559,47 @@ if not libs_found:
             start_btn=getattr(self, "start_btn", None),
             cancel_btn=getattr(self, "cancel_btn", None),
         )
+
+    def _ask_install_mode(self) -> str | None:
+        """讓使用者選擇環境部署模式；取消或關閉視窗時回傳 None。"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title("環境初始化 / 修復")
+        dialog.geometry("450x320")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        dialog.update_idletasks()
+        x = self.root.winfo_x() + (self.root.winfo_width() - dialog.winfo_width()) // 2
+        y = self.root.winfo_y() + (self.root.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{x}+{y}")
+
+        tk.Label(dialog, text="請選擇環境部署模式", font=("Arial", 12, "bold")).pack(pady=10)
+        desc_text = (
+            "• 自動偵測 (推薦)：根據您的顯示卡自動選擇最佳版本。\n"
+            "• CPU + GPU 雙支援：分開安裝 CPU 與 GPU 兩套核心，互不干擾。\n"
+            "• 僅安裝 CPU 版：最省空間，相容所有電腦，無加速 (約 800MB)。"
+        )
+        tk.Label(dialog, text=desc_text, justify=tk.LEFT, fg="#666").pack(pady=5, padx=20)
+
+        mode_var = tk.StringVar(value="auto")
+        tk.Radiobutton(dialog, text="自動偵測 (根據顯卡自動配置)", variable=mode_var, value="auto").pack(anchor=tk.W, padx=50, pady=2)
+        tk.Radiobutton(dialog, text="安裝 CPU + GPU 雙支援版 (最彈性)", variable=mode_var, value="both").pack(anchor=tk.W, padx=50, pady=2)
+        tk.Radiobutton(dialog, text="僅安裝 GPU 加速版 (需 NVIDIA 顯卡)", variable=mode_var, value="gpu").pack(anchor=tk.W, padx=50, pady=2)
+        tk.Radiobutton(dialog, text="僅安裝 CPU 穩定版 (相容性最高)", variable=mode_var, value="cpu").pack(anchor=tk.W, padx=50, pady=2)
+
+        chosen: list[str] = []
+
+        def on_confirm():
+            chosen.append(mode_var.get())
+            dialog.destroy()
+
+        btn_frame = tk.Frame(dialog)
+        btn_frame.pack(pady=20)
+        tk.Button(btn_frame, text="開始下載並安裝", command=on_confirm, bg="#4CAF50", fg="white", width=15).pack(side=tk.LEFT, padx=10)
+        tk.Button(btn_frame, text="取消", command=dialog.destroy, width=10).pack(side=tk.LEFT, padx=10)
+
+        self.root.wait_window(dialog)
+        return chosen[0] if chosen else None
 
     def check_components(self, prompt=True):
         if self.is_processing:
