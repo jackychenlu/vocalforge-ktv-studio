@@ -90,7 +90,7 @@ def test_services_do_not_import_tkinter():
     code = (
         "import sys\n"
         "import services.download_service, services.environment_service, services.ffmpeg_service\n"
-        "import services.separation_service, services.task_runner\n"
+        "import services.separation_service, services.task_runner, services.workflow_service\n"
         "sys.exit('tkinter' in sys.modules)\n"
     )
     root = Path(__file__).parent.parent
@@ -194,6 +194,54 @@ def test_repair_prompt_waits_until_the_task_ends(gpu_broken, ui):
     ui.processing = False
     ui.scheduler.run_pending()
     assert len(ui.confirms) == 1
+
+
+FAKE_TORCH = """
+import types
+__version__ = "{version}"
+def _zeros(_n):
+    def cuda():
+        if {broken}: raise RuntimeError("no kernel image")
+    return types.SimpleNamespace(cuda=cuda)
+zeros = _zeros
+cuda = types.SimpleNamespace(is_available=lambda: {available}, get_device_name=lambda _i: "Fake GPU")
+if {sm120}:
+    import sys
+    print("sm_120 is not compatible", file=sys.stderr)
+"""
+
+
+@pytest.mark.parametrize(
+    ("onnx_cuda", "torch", "expected"),
+    [
+        (True, {"available": True}, None),
+        (None, None, "尚未安裝"),
+        (True, None, "尚未安裝"),
+        (False, {"available": True}, "ONNX 引擎尚未完全對接"),
+        (True, {"available": True, "sm120": True}, "RTX 50 系列"),
+        (True, {"available": True, "broken": True}, "顯示卡太新"),
+        (False, {"available": False, "version": "2.5.1+cpu"}, "可能是 CPU 版本"),
+    ],
+)
+def test_diagnose_gpu(make_service, make_file, monkeypatch, onnx_cuda, torch, expected):
+    svc = make_service(has_gpu=True)
+    svc.local_python = Path(sys.executable)
+    svc.gpu_lib_dir.mkdir()
+    if onnx_cuda is not None:
+        providers = ["CUDAExecutionProvider"] if onnx_cuda else ["CPUExecutionProvider"]
+        source = f"__version__ = '1'\ndef get_available_providers(): return {providers}\n"
+        make_file(svc.gpu_lib_dir / "onnxruntime.py", source.encode())
+    if torch is not None:
+        values = {"version": "2.5.1", "available": False, "broken": False, "sm120": False} | torch
+        make_file(svc.gpu_lib_dir / "torch.py", FAKE_TORCH.format(**values).encode())
+
+    suggestion = svc.diagnose_gpu()
+
+    if expected is None:
+        assert suggestion is None
+    else:
+        assert suggestion is not None
+        assert expected in suggestion[1]
 
 
 # ---------------------------------------------------------------------------

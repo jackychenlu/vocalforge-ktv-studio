@@ -7,7 +7,7 @@
 ## 一、專案結構
 
 ```text
-vocalforge_ktv_studio.py   主程式（GUI + 事件入口，~1270 行）
+vocalforge_ktv_studio.py   主程式（GUI + 事件入口，~1450 行）
 VocalForgeKTVStudio.spec   PyInstaller 打包設定
 services/
   task_result.py           TaskResult 資料類別
@@ -16,6 +16,7 @@ services/
   download_service.py      yt-dlp 下載與字幕處理
   separation_service.py    audio-separator 執行與音軌整理
   environment_service.py   可攜式環境部署與 GPU 管理
+  workflow_service.py      四個分頁的處理流程
 docs/
   CHANGELOG.md             版本記錄
   FUNCTION_OVERVIEW.md     本文件
@@ -44,10 +45,13 @@ VocalForgeStudioApp
   ├─ FfmpegService       extract_audio / merge_stems / build_ktv_video
   ├─ DownloadService     download_youtube / pure_download_file / subtitle
   ├─ SeparationService   run_audio_separator / consolidate_stems
-  └─ EnvironmentService  check_components / install / gpu_check
+  ├─ WorkflowService     youtube_ktv / local_ktv_batch / pure_download / separate_batch
+  └─ EnvironmentService  check_components / install / diagnose_gpu
 ```
 
 所有服務方法回傳 `TaskResult(success, path, paths, error)`，App 只負責讀取結果並更新 UI。
+
+`WorkflowService` 依序呼叫其他服務，回傳結果後由 App 顯示彈窗與開啟資料夾。它透過 `settings_fn` 取得 `WorkflowSettings`，每個步驟都重新讀取，所以批次途中改設定仍會生效。
 
 服務透過建構子注入依賴（`log_fn`、`progress_fn`、`cancel_event` 等），不直接持有 UI 物件。
 
@@ -94,20 +98,20 @@ VocalForgeStudioApp
 
 ```text
 start_yt_process  → 檢查 URL、GPU 狀態、啟動 runner
-yt_process
+yt_process → workflows.youtube_ktv
   dl_svc.download_youtube       yt-dlp 下載 MP4 + 字幕
   ffmpeg_svc.extract_audio      MP4 → MP3
   sep_svc.run_audio_separator   AI 分離
   sep_svc.consolidate_stems     整理 vocals / instrumental
   ffmpeg_svc.build_ktv_video    合成 MKV/MP4
-finish_processing               還原 UI（TaskRunner 自動呼叫）
+finish_processing               還原 UI（App 的 _run_workflow 呼叫）
 ```
 
 ### YouTube 純下載
 
 ```text
 start_pure_download → 檢查 URL、啟動 runner
-pure_download_process
+pure_download_process → workflows.pure_download
   dl_svc.extract_youtube_video_id
   dl_svc.pure_download_file     yt-dlp 下載指定格式
   sep_svc.run_audio_separator   （可選）AI 分離
@@ -117,7 +121,7 @@ pure_download_process
 
 ```text
 start_local_v_process → 啟動 runner
-local_v_batch_process（逐一處理）
+local_v_batch_process → workflows.local_ktv_batch（逐一處理）
   ffmpeg_svc.extract_audio      影片 → 暫存 MP3
   sep_svc.run_audio_separator   AI 分離
   sep_svc.consolidate_stems     整理音軌
@@ -128,7 +132,7 @@ local_v_batch_process（逐一處理）
 
 ```text
 start_separation → 檢查清單與 GPU 狀態、啟動 runner
-batch_process（逐一處理）
+batch_process → workflows.separate_batch（逐一處理）
   sep_svc.run_audio_separator
 ```
 
@@ -175,6 +179,7 @@ MDX 模型失敗時自動回退 `htdemucs.yaml` 重試一次。GPU 核心不相�
 | `check_components(prompt)` | 檢查 Python/FFmpeg/PyTorch/audio-separator/ONNX/yt-dlp，缺少時詢問安裝 |
 | `async_setup_environment(install_mode)` | 執行完整環境部署（由 TaskRunner 管理執行緒） |
 | `ensure_runtime_stack_ready(device)` | 分離前確認 AI stack 可用，GPU 不可用時自動回退 CPU |
+| `diagnose_gpu()` | 檢測 GPU 核心，需要修復時回傳詢問視窗的標題與內容 |
 | `build_python_env(lib_dir, include_gpu_runtime)` | 建立子程序用的隔離環境變數（PYTHONPATH、PATH） |
 | `install_packages_locally(install_mode)` | 安裝 pip 與 AI 套件（CPU / GPU / both / auto） |
 | `download_portable_python()` | 下載 Python embed zip，驗證後解壓 |
@@ -224,7 +229,7 @@ Demucs 模型輸出 Bass/Drums/Other 等多音軌，`consolidate_stems` 會用 F
 | `cancel_event` | TaskRunner（共享） | 跨執行緒取消信號，所有服務輪詢此事件 |
 | `dl_svc.last_downloaded_subtitle` | DownloadService | 最近下載的字幕路徑 |
 
-`TaskRunner.start()` 啟動背景執行緒，任務結束後自動呼叫 `finish_processing()` 還原 UI。`cancel()` 設定 `cancel_event`，服務層在迴圈中偵測到後終止子程序並回傳。
+`TaskRunner.start()` 啟動背景執行緒，流程結束後 `_run_workflow()` 呼叫 `finish_processing()` 還原 UI。`cancel()` 設定 `cancel_event`，服務層在迴圈中偵測到後終止子程序並回傳。
 
 ---
 

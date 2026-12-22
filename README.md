@@ -25,6 +25,7 @@ services/
   download_service.py         yt-dlp 下載與字幕處理
   separation_service.py       audio-separator 執行與音軌整理
   environment_service.py      可攜式環境部署與 GPU 管理
+  workflow_service.py         四個分頁的處理流程（不依賴 GUI）
 docs/
   CHANGELOG.md                版本記錄
   FUNCTION_OVERVIEW.md        功能與架構說明

@@ -13,6 +13,7 @@ a = Analysis(
         'services.download_service',
         'services.separation_service',
         'services.environment_service',
+        'services.workflow_service',
     ],
     hookspath=[],
     hooksconfig={},
