@@ -16,7 +16,6 @@ class TaskRunner:
     """統一任務生命週期：啟動、取消、finish_processing。
 
     所有 UI 操作透過 root.after 在主執行緒執行。
-    按鈕一律用 configure()：CustomTkinter 元件的 config() 會丟 AttributeError。
     呼叫端只需呼叫 start() 並提供 target_fn，不需手動管理 is_running / cancel_event。
     """
 

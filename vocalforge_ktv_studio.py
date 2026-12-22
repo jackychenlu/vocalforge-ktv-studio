@@ -858,10 +858,8 @@ class VocalForgeStudioApp:
         self.action_frame.pack(pady=(0, 8), fill=tk.X, padx=24)
         btn_frame = self.action_frame
         self.start_btn = ctk.CTkButton(btn_frame, text="開始分離任務",       command=self.on_start_click,     width=180, height=36, corner_radius=16, font=self.fonts["button"])
-        self.start_btn.config = self.start_btn.configure
         self.start_btn.pack(side=tk.LEFT, padx=(16, 10), pady=12)
         self.cancel_btn = ctk.CTkButton(btn_frame, text="取消任務",           command=self.cancel_processing,  width=140, height=36, corner_radius=16, font=self.fonts["button"], state=tk.DISABLED)
-        self.cancel_btn.config = self.cancel_btn.configure
         self.cancel_btn.pack(side=tk.LEFT, padx=5, pady=12)
         self.update_btn = ctk.CTkButton(btn_frame, text="一鍵修復/初始化環境", command=self.check_components,   width=180, height=36, corner_radius=16, font=self.fonts["button"])
         self.update_btn.config = self.update_btn.configure

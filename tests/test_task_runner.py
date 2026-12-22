@@ -13,7 +13,7 @@ class FakeRoot:
 
 
 class CtkLikeButton:
-    """CustomTkinter 5 以上的元件只接受 configure()，呼叫 config() 會丟 AttributeError。"""
+    """和 CTkButton 一樣只接受 configure()，config() 會丟 AttributeError。"""
 
     def __init__(self, state: str):
         self.state = state
