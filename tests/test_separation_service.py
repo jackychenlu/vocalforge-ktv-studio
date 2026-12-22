@@ -9,8 +9,12 @@ from services.task_result import TaskResult
 
 # 行為由模型名稱決定，輸出檔內容是收到的參數
 FAKE_CLI = """
+import re
 import sys
 from pathlib import Path
+
+def sanitize(name):  # audio-separator 的 CommonSeparator.sanitize_filename
+    return re.sub(r"_+", "_", re.sub(r'[<>:"/\\\\|?*]', "_", name)).strip("_. ")
 
 def main():
     args = sys.argv[1:]
@@ -28,7 +32,7 @@ def main():
         return
     stems = ["Vocals", "Bass", "Drums", "Other"] if model.endswith(".yaml") else ["Vocals", "Instrumental"]
     for stem in stems:
-        name = f"{Path(args[0]).stem}_({stem})_{Path(model).stem}.{opts['--output_format']}"
+        name = f"{sanitize(Path(args[0]).stem)}_({stem})_{Path(model).stem}.{opts['--output_format']}"
         Path(opts["--output_dir"], name).write_text(" ".join(args), encoding="utf-8")
 """
 
@@ -127,6 +131,21 @@ def test_unsupported_mdx_model_falls_back_to_demucs(make_service, make_file, out
     audio = make_file(out / "song.mp3")
     assert separate(make_service(), audio, out, "broken.onnx").success
     assert (out / "song_(Vocals)_htdemucs.mp3").exists()
+
+
+@pytest.mark.parametrize("model", ["a.onnx", "htdemucs.yaml"])
+@pytest.mark.parametrize("name", ["Song__abcdefghi_", "_intro", "a__b", "___"])
+def test_names_rewritten_by_audio_separator(make_service, make_file, out, name, model):
+    audio = make_file(out / f"{name}_audio.mp3")
+    keep = make_file(out / "其他檔案.mp3")
+    ffmpeg = FakeFfmpeg()
+    svc = make_service(ffmpeg=ffmpeg)
+
+    assert separate(svc, audio, out, model).success
+    voc, inst = svc.consolidate_stems(str(audio), f"{name}.mp4", str(out), "mp3")
+
+    assert voc and inst
+    assert {p.name for p in out.iterdir()} == {Path(voc).name, Path(inst).name, keep.name}
 
 
 @pytest.mark.parametrize(
