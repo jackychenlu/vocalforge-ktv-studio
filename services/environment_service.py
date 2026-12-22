@@ -5,11 +5,17 @@ import threading
 import urllib.request
 import zipfile
 from pathlib import Path
-from tkinter import messagebox
-import tkinter as tk
-from typing import Callable
+from typing import Any, Callable, Protocol
 
 from services.download_integrity import safe_extract_zip, verified_ssl_context
+
+
+class Scheduler(Protocol):
+    """把工作排進 UI 主執行緒；tk.Tk 本身就符合。"""
+
+    def after(self, ms: int, func: Callable[[], Any], /) -> str: ...
+
+    def after_cancel(self, id: str, /) -> None: ...
 
 
 class EnvironmentService:
@@ -26,11 +32,13 @@ class EnvironmentService:
         log_fn: Callable,
         progress_fn: Callable,
         status_fn: Callable,
-        root: tk.Tk,
+        root: Scheduler,
         get_device_fn: Callable[[], str],
         set_device_fn: Callable[[str], None],
         get_is_processing_fn: Callable[[], bool],
         start_setup_fn: Callable[[str], None],
+        confirm_fn: Callable[[str, str], bool],
+        choose_install_mode_fn: Callable[[], str | None],
     ):
         self.app_dir = app_dir
         self.bin_dir = bin_dir
@@ -48,6 +56,8 @@ class EnvironmentService:
         self._set_device = set_device_fn
         self._get_is_processing = get_is_processing_fn
         self._start_setup = start_setup_fn
+        self._confirm = confirm_fn
+        self._choose_install_mode = choose_install_mode_fn
 
         self._startup_ort_check_running = False
         self._startup_component_prompt_shown = False
@@ -763,7 +773,7 @@ except Exception as e:
         self._ort_fix_prompt_shown_keys.add(issue_key)
         self.log(f"ℹ️ [PROMPT] 顯示修復提示: {issue_key}")
         try:
-            answer = messagebox.askyesno(
+            answer = self._confirm(
                 "建議修復 AI 組件",
                 "偵測到 AI 組件版本與您的系統不符（GPU 版裝在無 NVIDIA 顯示卡的電腦上）。\n\n"
                 "目前程式已自動切換至 CPU 模式，音訊分離功能仍可正常使用。\n\n"
@@ -980,7 +990,7 @@ else:
     # check_components (main-thread only — called via root.after or button)
     # ------------------------------------------------------------------
 
-    def check_components(self, prompt: bool = True):
+    def check_components(self, prompt: bool = True) -> None:
         has_gpu = self._is_nvidia_gpu_present()
         target_ai_dir = self._get_target_ai_dir("auto")
         cpu_ready = (
@@ -1030,55 +1040,18 @@ else:
             if missing:
                 msg += f"目前缺少組件：{'、'.join(missing)}\n\n"
             msg += "是否立即安裝相容性最高的 CPU 版本？(約 800MB)"
-            if messagebox.askyesno("環境部署確認", msg):
+            if self._confirm("環境部署確認", msg):
                 install_mode = "cpu"
             else:
                 if missing:
                     self.log("💡 提示：環境不完整，建議稍後點擊「初始化/修復環境」。")
                 return
         else:
-            dialog = tk.Toplevel(self._root)
-            dialog.title("環境初始化 / 修復")
-            dialog.geometry("450x320")
-            dialog.transient(self._root)
-            dialog.grab_set()
-
-            dialog.update_idletasks()
-            x = self._root.winfo_x() + (self._root.winfo_width() - dialog.winfo_width()) // 2
-            y = self._root.winfo_y() + (self._root.winfo_height() - dialog.winfo_height()) // 2
-            dialog.geometry(f"+{x}+{y}")
-
-            tk.Label(dialog, text="請選擇環境部署模式", font=("Arial", 12, "bold")).pack(pady=10)
-            desc_text = (
-                "• 自動偵測 (推薦)：根據您的顯示卡自動選擇最佳版本。\n"
-                "• CPU + GPU 雙支援：分開安裝 CPU 與 GPU 兩套核心，互不干擾。\n"
-                "• 僅安裝 CPU 版：最省空間，相容所有電腦，無加速 (約 800MB)。"
-            )
-            tk.Label(dialog, text=desc_text, justify=tk.LEFT, fg="#666").pack(pady=5, padx=20)
-
-            mode_var = tk.StringVar(value="auto")
-            tk.Radiobutton(dialog, text="自動偵測 (根據顯卡自動配置)", variable=mode_var, value="auto").pack(anchor=tk.W, padx=50, pady=2)
-            tk.Radiobutton(dialog, text="安裝 CPU + GPU 雙支援版 (最彈性)", variable=mode_var, value="both").pack(anchor=tk.W, padx=50, pady=2)
-            tk.Radiobutton(dialog, text="僅安裝 GPU 加速版 (需 NVIDIA 顯卡)", variable=mode_var, value="gpu").pack(anchor=tk.W, padx=50, pady=2)
-            tk.Radiobutton(dialog, text="僅安裝 CPU 穩定版 (相容性最高)", variable=mode_var, value="cpu").pack(anchor=tk.W, padx=50, pady=2)
-
-            result = {"action": "cancel"}
-
-            def on_confirm():
-                result["action"] = "confirm"
-                result["mode"] = mode_var.get()
-                dialog.destroy()
-
-            btn_frame = tk.Frame(dialog)
-            btn_frame.pack(pady=20)
-            tk.Button(btn_frame, text="開始下載並安裝", command=on_confirm, bg="#4CAF50", fg="white", width=15).pack(side=tk.LEFT, padx=10)
-            tk.Button(btn_frame, text="取消", command=dialog.destroy, width=10).pack(side=tk.LEFT, padx=10)
-
-            self._root.wait_window(dialog)
-            if result["action"] != "confirm":
+            chosen_mode = self._choose_install_mode()
+            if chosen_mode is None:
                 if missing:
                     self.log("已取消環境初始化。")
                 return
-            install_mode = result["mode"]
+            install_mode = chosen_mode
 
         self._start_setup(install_mode)

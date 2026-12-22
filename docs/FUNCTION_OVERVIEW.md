@@ -181,6 +181,8 @@ MDX 模型失敗時自動回退 `htdemucs.yaml` 重試一次。GPU 核心不相�
 | `download_ffmpeg()` | 從 BtbN 或 gyan.dev 下載 FFmpeg |
 | `fix_python_pth()` | 修正 embed Python 的 `._pth` 以讓 import 正常 |
 
+詢問使用者的動作由呼叫端注入：`confirm_fn(title, message)` 回傳是否同意，`choose_install_mode_fn()` 回傳安裝模式，取消時回傳 `None`。服務本身不匯入 Tkinter。
+
 pip 安裝進入「Installing collected packages」沉默階段時，heartbeat thread 每 20 秒印一行提示，避免使用者誤判卡死。
 
 ---

@@ -7,5 +7,4 @@
 - 為 yt-dlp / FFmpeg / audio-separator 建立 dry-run 或 debug log 模式
 - 檢查路徑含中文、空白、特殊符號時所有 subprocess 行為
 - 檢查所有清理流程，避免失敗時刪掉仍需要的中間檔
-- `EnvironmentService` 的 `messagebox` 改為 callback，提升可測試性
 - `is_processing` 旗標加 `threading.Lock` 保護
