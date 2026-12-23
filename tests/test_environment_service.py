@@ -300,7 +300,7 @@ def setup_env(make_service, make_file, monkeypatch):
             return subprocess.CompletedProcess(cmd, 0, "CHECK_RESULT:CPU_OK", "")
 
         monkeypatch.setattr(svc, "download_portable_python", download)
-        monkeypatch.setattr(svc, "install_packages_locally", lambda install_mode: not actions.append("packages"))
+        monkeypatch.setattr(svc, "install_packages_locally", lambda install_mode: not actions.append(f"packages:{install_mode}"))
         monkeypatch.setattr(svc, "_startup_ort_check", lambda: None)
         monkeypatch.setattr("services.environment_service.subprocess.run", run)
         return svc, actions
@@ -311,10 +311,18 @@ def setup_env(make_service, make_file, monkeypatch):
 def test_setup_replaces_outdated_python_and_its_packages(setup_env, tmp_path):
     svc, actions = setup_env("python310._pth")
     svc.async_setup_environment("auto")
-    assert actions == ["python", "packages", "yt-dlp"]
+    assert actions == ["python", "packages:auto", "yt-dlp"]
     assert svc.local_python.read_bytes() == b"new"
     assert not (svc.py_dir / "python310._pth").exists()
     assert not (tmp_path / "runtime_python_old").exists()
+
+
+@pytest.mark.parametrize("mode", ["auto", "cpu", "gpu"])
+def test_python_upgrade_reinstalls_both_stacks(setup_env, make_file, mode):
+    svc, actions = setup_env("python310._pth")
+    make_file(svc.gpu_lib_dir / "torch" / "__init__.py")
+    svc.async_setup_environment(mode)
+    assert actions == ["python", "packages:both", "yt-dlp"]
 
 
 def test_failed_python_upgrade_keeps_the_old_one(setup_env, tmp_path):

@@ -1001,6 +1001,9 @@ if not libs_found:
 
         if python_replaced:
             self.log("🔍 Python 版本已更換，AI 組件需要重新安裝。")
+            # 兩套組件都是為舊版 Python 編譯的，只重裝一套會讓另一套之後無法載入
+            if (self.lib_dir / "torch").exists() and (self.gpu_lib_dir / "torch").exists():
+                install_mode = "both"
         elif has_torch and has_sep and has_ort:
             try:
                 self.log(f"  > 正在測試 {'GPU' if expect_gpu_stack else 'CPU'} 組件導入...")
