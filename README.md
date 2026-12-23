@@ -35,7 +35,7 @@ docs/
 ## 開發環境
 
 - Windows 10 / 11
-- Python 3.10+ 或 `py` launcher
+- Python 3.11+ 或 `py` launcher
 - PyInstaller
 
 安裝打包工具：

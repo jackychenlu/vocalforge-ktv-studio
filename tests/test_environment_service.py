@@ -1,12 +1,13 @@
 """環境服務不需要 Tkinter；彈窗、排程與硬體偵測都由測試提供。"""
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from services.environment_service import EnvironmentService
+from services.environment_service import MIN_PYTHON, PYTHON_EMBED_URLS, EnvironmentService
 
 
 class FakeScheduler:
@@ -264,3 +265,77 @@ def test_build_python_env_is_isolated(make_service, monkeypatch):
     assert "PYTHONHOME" not in env
     assert env["PYTHONPATH"] == str(svc.lib_dir)
     assert env["PATH"].split(os.pathsep)[:3] == [str(svc.py_dir), str(svc.bin_dir), str(svc.lib_dir)]
+
+
+def test_every_download_meets_the_minimum_python():
+    versions = [re.search(r"/python/(\d+)\.(\d+)\.", url) for url in PYTHON_EMBED_URLS]
+    assert versions
+    assert all(v and (int(v[1]), int(v[2])) >= MIN_PYTHON for v in versions)
+
+
+@pytest.fixture
+def setup_env(make_service, make_file, monkeypatch):
+    """安裝了指定版本 Python 與全部套件的環境；下載與安裝都改成記錄。"""
+
+    def _make(pth_name: str, download_ok: bool = True):
+        svc = make_service()
+        make_file(svc.local_python, b"old")
+        make_file(svc.py_dir / pth_name, b"import site\n")
+        make_file(svc.bin_dir / "ffmpeg.exe")
+        for name in ("torch", "audio_separator", "onnxruntime", "yt_dlp"):
+            make_file(svc.lib_dir / name / "__init__.py")
+        make_file(svc.lib_dir / "yt_dlp" / "__main__.py")
+        actions: list[str] = []
+
+        def download():
+            actions.append("python")
+            svc.py_dir.mkdir(exist_ok=True)
+            if download_ok:
+                make_file(svc.local_python, b"new")
+                make_file(svc.py_dir / "python311._pth", b"import site\n")
+            return download_ok
+
+        def run(cmd, **_kwargs):
+            actions.append("yt-dlp" if "yt-dlp" in cmd else "check")
+            return subprocess.CompletedProcess(cmd, 0, "CHECK_RESULT:CPU_OK", "")
+
+        monkeypatch.setattr(svc, "download_portable_python", download)
+        monkeypatch.setattr(svc, "install_packages_locally", lambda install_mode: not actions.append(f"packages:{install_mode}"))
+        monkeypatch.setattr(svc, "_startup_ort_check", lambda: None)
+        monkeypatch.setattr("services.environment_service.subprocess.run", run)
+        return svc, actions
+
+    return _make
+
+
+def test_setup_replaces_outdated_python_and_its_packages(setup_env, tmp_path):
+    svc, actions = setup_env("python310._pth")
+    svc.async_setup_environment("auto")
+    assert actions == ["python", "packages:auto", "yt-dlp"]
+    assert svc.local_python.read_bytes() == b"new"
+    assert not (svc.py_dir / "python310._pth").exists()
+    assert not (tmp_path / "runtime_python_old").exists()
+
+
+@pytest.mark.parametrize("mode", ["auto", "cpu", "gpu"])
+def test_python_upgrade_reinstalls_both_stacks(setup_env, make_file, mode):
+    svc, actions = setup_env("python310._pth")
+    make_file(svc.gpu_lib_dir / "torch" / "__init__.py")
+    svc.async_setup_environment(mode)
+    assert actions == ["python", "packages:both", "yt-dlp"]
+
+
+def test_failed_python_upgrade_keeps_the_old_one(setup_env, tmp_path):
+    svc, actions = setup_env("python310._pth", download_ok=False)
+    svc.async_setup_environment("auto")
+    assert actions == ["python"]
+    assert svc.local_python.read_bytes() == b"old"
+    assert not (tmp_path / "runtime_python_old").exists()
+
+
+@pytest.mark.parametrize("pth_name", ["python311._pth", "python312._pth"])
+def test_setup_keeps_supported_python(setup_env, pth_name):
+    svc, actions = setup_env(pth_name)
+    svc.async_setup_environment("auto")
+    assert actions == ["check"]
+    assert svc.local_python.read_bytes() == b"old"

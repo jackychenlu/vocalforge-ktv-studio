@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -8,6 +9,15 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from services.download_integrity import safe_extract_zip, verified_ssl_context
+
+
+# yt-dlp 自 2026.10.21 之後的版本不再支援 Python 3.10
+MIN_PYTHON = (3, 11)
+
+PYTHON_EMBED_URLS = [
+    "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
+    "https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip",
+]
 
 
 class Scheduler(Protocol):
@@ -243,7 +253,7 @@ except Exception as e:
                 filtered_lines.append(line)
             lines = filtered_lines
 
-            py_zip = next((f.name for f in self.py_dir.glob("python*.zip")), "python310.zip")
+            py_zip = next((f.name for f in self.py_dir.glob("python*.zip")), "python311.zip")
             required = [py_zip, ".", "Lib/site-packages", "import site"]
             needs_update = removed_legacy
 
@@ -274,14 +284,29 @@ except Exception as e:
                 self.log(f"  > 下載進度: {percent}%")
                 self._last_log_percent = percent
 
-    def download_portable_python(self) -> bool:
-        py_urls = [
-            "https://www.python.org/ftp/python/3.10.11/python-3.10.11-embed-amd64.zip",
-            "https://www.python.org/ftp/python/3.10.9/python-3.10.9-embed-amd64.zip",
-            "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
-            "https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip",
-        ]
+    def _is_runtime_python_outdated(self) -> bool:
+        """由 embed Python 的 python3XX._pth 檔名判斷版本，不需要執行它。"""
+        versions = [re.fullmatch(r"python3(\d+)", f.stem) for f in self.py_dir.glob("*._pth")]
+        return any(v and (3, int(v[1])) < MIN_PYTHON for v in versions)
 
+    def _replace_outdated_python(self) -> bool:
+        """換成支援的 Python；下載失敗時還原舊版。"""
+        backup = self.py_dir.with_name(f"{self.py_dir.name}_old")
+        try:
+            shutil.rmtree(backup, ignore_errors=True)
+            self.py_dir.rename(backup)
+        except OSError as e:
+            self.log(f"❌ 無法更換 Python 核心，請關閉使用中的程式後重試: {e}")
+            return False
+        if self.download_portable_python():
+            shutil.rmtree(backup, ignore_errors=True)
+            return True
+        shutil.rmtree(self.py_dir, ignore_errors=True)
+        backup.rename(self.py_dir)
+        self.log("↩️ 已還原原本的 Python 核心。")
+        return False
+
+    def download_portable_python(self) -> bool:
         try:
             self.py_dir.mkdir(parents=True, exist_ok=True)
         except Exception as e:
@@ -316,8 +341,8 @@ except Exception as e:
         opener.addheaders = [("User-agent", "Mozilla/5.0")]
         urllib.request.install_opener(opener)
 
-        for attempt, url in enumerate(py_urls, 1):
-            self.log(f"🚀 正在下載 Python 核心 (來源 {attempt}/{len(py_urls)})...")
+        for attempt, url in enumerate(PYTHON_EMBED_URLS, 1):
+            self.log(f"🚀 正在下載 Python 核心 (來源 {attempt}/{len(PYTHON_EMBED_URLS)})...")
             try:
                 self._last_log_percent = -1
                 urllib.request.urlretrieve(url, str(zip_path), reporthook=self._download_reporthook)
@@ -346,7 +371,7 @@ except Exception as e:
                     self.log("   ⚠️ 寫入路徑失敗，目標目錄可能在下載過程中消失或被鎖定。")
                     self.log(f"   目標路徑: {zip_path}")
                 zip_path.unlink(missing_ok=True)
-                if attempt < len(py_urls):
+                if attempt < len(PYTHON_EMBED_URLS):
                     self.log("🔄 嘗試下一個備用來源...")
 
         self.log("❌ Python 核心所有下載來源均失敗。")
@@ -938,11 +963,17 @@ if not libs_found:
                 self.log(f"   錯誤訊息: {str(e)}")
                 return  # runner._finish() handles cleanup
 
+        python_replaced = False
         if not self.local_python.exists():
             self.log("🚀 正在下載內建 Python 核心 (約 10MB)...")
             if not self.download_portable_python():
                 self.log("❌ Python 下載失敗，請檢查網路連線。")
                 return
+        elif self._is_runtime_python_outdated():
+            self.log(f"🚀 內建 Python 版本過舊，正在更換為 {MIN_PYTHON[0]}.{MIN_PYTHON[1]} 以上的版本...")
+            if not self._replace_outdated_python():
+                return
+            python_replaced = True
         else:
             self.fix_python_pth()
 
@@ -968,7 +999,12 @@ if not libs_found:
         has_sep = (target_ai_dir / "audio_separator").exists()
         has_ort = self._has_onnxruntime_package(target_ai_dir)
 
-        if has_torch and has_sep and has_ort:
+        if python_replaced:
+            self.log("🔍 Python 版本已更換，AI 組件需要重新安裝。")
+            # 兩套組件都是為舊版 Python 編譯的，只重裝一套會讓另一套之後無法載入
+            if (self.lib_dir / "torch").exists() and (self.gpu_lib_dir / "torch").exists():
+                install_mode = "both"
+        elif has_torch and has_sep and has_ort:
             try:
                 self.log(f"  > 正在測試 {'GPU' if expect_gpu_stack else 'CPU'} 組件導入...")
                 check_cmd = f"""
@@ -1083,8 +1119,8 @@ else:
         else:
             self.log("✅ AI 運算組件已就緒。")
 
-        if not self._is_ytdlp_installed():
-            self.log("🚀 正在補齊 YouTube 下載組件 (yt-dlp)...")
+        if python_replaced or not self._is_ytdlp_installed():
+            self.log("🚀 正在安裝 YouTube 下載組件 (yt-dlp)...")
             try:
                 result = subprocess.run(
                     [str(self.local_python), "-m", "pip", "install", "--upgrade", "yt-dlp",
