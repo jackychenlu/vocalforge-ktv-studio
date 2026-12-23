@@ -72,7 +72,7 @@ dist/VocalForgeKTVStudio.exe
 
 ## 安全注意事項
 
-首次執行會下載 Python embed、FFmpeg 與 pip 並執行；下載走 HTTPS 並啟用 TLS 憑證驗證，解壓縮拒絕 zip-slip 路徑。Python embed 會比對釘選的 SHA-256，不符就停止安裝；FFmpeg／get-pip.py 為上游滾動版本、未釘選 SHA-256，請在可信網路下初始化。下載 YouTube 內容請遵守其服務條款與著作權法。漏洞回報見 [SECURITY.md](SECURITY.md)。
+首次執行會下載 Python embed、FFmpeg 與 pip 並執行；下載走 HTTPS 並啟用 TLS 憑證驗證，解壓縮拒絕 zip-slip 路徑。三者都是固定版本，會比對釘選的 SHA-256，不符就停止安裝。AI 套件與模型沒有釘選，請在可信網路下初始化。下載 YouTube 內容請遵守其服務條款與著作權法。漏洞回報見 [SECURITY.md](SECURITY.md)。
 
 ## 測試
 

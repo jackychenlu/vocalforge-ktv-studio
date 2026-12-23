@@ -26,6 +26,25 @@ PYTHON_EMBED_BUILDS = [
     ),
 ]
 
+# 都是固定版本、不會被上游換掉的檔案（BtbN 的每月最後一版保留兩年）
+FFMPEG_BUILDS = [
+    (
+        "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build-shared.zip",
+        "d010a19b78d5eae62dca8d4c7f195acd56dae8ed6fb85f72821edd9437da2898",
+    ),
+    (
+        "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/"
+        "ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1.zip",
+        "65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4",
+    ),
+]
+
+PIP_WHEEL = (
+    "https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/"
+    "pip-26.3.1-py3-none-any.whl",
+    "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb",
+)
+
 
 class Scheduler(Protocol):
     """把工作排進 UI 主執行緒；tk.Tk 本身就符合。"""
@@ -392,8 +411,6 @@ except Exception as e:
         return False
 
     def download_ffmpeg(self) -> bool:
-        primary_url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
-        fallback_url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
         zip_path = self.bin_dir / "ffmpeg.zip"
 
         try:
@@ -409,15 +426,21 @@ except Exception as e:
             self.log(f"❌ FFmpeg 目錄無寫入權限: {self.bin_dir}\n   原因: {str(e)}")
             return False
 
-        for attempt, url in enumerate([primary_url, fallback_url], 1):
+        for attempt, (url, expected_sha256) in enumerate(FFMPEG_BUILDS, 1):
             try:
-                self.log(f"🚀 正在連線至下載伺服器 (來源 {attempt}/2)...")
+                self.log(f"🚀 正在連線至下載伺服器 (來源 {attempt}/{len(FFMPEG_BUILDS)})...")
                 ssl_context = verified_ssl_context()
                 self._last_log_percent = -1
                 opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl_context))
                 opener.addheaders = [("User-agent", "Mozilla/5.0")]
                 urllib.request.install_opener(opener)
                 urllib.request.urlretrieve(url, str(zip_path), reporthook=self._download_reporthook)
+                if not zipfile.is_zipfile(str(zip_path)):
+                    raise OSError("下載的檔案損壞")
+                if not verify_sha256(zip_path, expected_sha256):
+                    zip_path.unlink(missing_ok=True)
+                    self.log("❌ FFmpeg 的 SHA-256 與釘選的版本不符，檔案可能遭到竄改，已停止安裝。")
+                    return False
                 self.log("📦 正在提取 FFmpeg 引擎與共享函式庫 (DLLs)...")
                 with zipfile.ZipFile(str(zip_path), "r") as zip_ref:
                     for file in zip_ref.namelist():
@@ -436,7 +459,7 @@ except Exception as e:
                         os.remove(str(zip_path))
                     except Exception:
                         pass
-                if attempt < 2:
+                if attempt < len(FFMPEG_BUILDS):
                     self.log("🔄 嘗試備用下載來源...")
 
         self.log("❌ FFmpeg 所有下載來源均失敗，請檢查網路連線。")
@@ -571,11 +594,21 @@ except Exception as e:
     def install_packages_locally(self, install_mode: str = "auto") -> bool:
         try:
             self.log("📥 下載 Pip 安裝工具...")
-            pip_script = self.py_dir / "get-pip.py"
-            urllib.request.urlretrieve("https://bootstrap.pypa.io/get-pip.py", pip_script)
+            url, expected_sha256 = PIP_WHEEL
+            wheel = self.py_dir / url.rsplit("/", 1)[1]
+            urllib.request.urlretrieve(url, str(wheel))
+            if not verify_sha256(wheel, expected_sha256):
+                wheel.unlink(missing_ok=True)
+                self.log("❌ Pip 的 SHA-256 與釘選的版本不符，檔案可能遭到竄改，已停止安裝。")
+                return False
 
             self.log("📥 正在安裝 Pip 組件...")
-            subprocess.run([str(self.local_python), str(pip_script)], creationflags=self.subp_flags, check=True)
+            # wheel 檔本身就能執行；setuptools 與 wheel 給還需要編譯安裝的舊套件用
+            subprocess.run(
+                [str(self.local_python), str(wheel / "pip"), "install", str(wheel), "setuptools", "wheel"],
+                creationflags=self.subp_flags, check=True,
+            )
+            wheel.unlink(missing_ok=True)
 
             pip_check = subprocess.run(
                 [str(self.local_python), "-m", "pip", "--version"],
@@ -639,8 +672,6 @@ except Exception as e:
                 if not self._install_ai_stack(target_dir, target_mode=target_mode, is_rtx50=target_is_rtx50):
                     return False
 
-            if pip_script.exists():
-                os.remove(pip_script)
             return True
         except Exception as e:
             if isinstance(e, OSError) and getattr(e, "errno", None) == 28:

@@ -183,7 +183,7 @@ MDX 模型失敗時自動回退 `htdemucs.yaml` 重試一次。GPU 核心不相�
 | `build_python_env(lib_dir, include_gpu_runtime)` | 建立子程序用的隔離環境變數（PYTHONPATH、PATH） |
 | `install_packages_locally(install_mode)` | 安裝 pip 與 AI 套件（CPU / GPU / both / auto） |
 | `download_portable_python()` | 下載 Python 3.11 以上的 embed zip，驗證後解壓。環境部署遇到較舊的版本會更換，失敗時還原 |
-| `download_ffmpeg()` | 從 BtbN 或 gyan.dev 下載 FFmpeg |
+| `download_ffmpeg()` | 從 gyan.dev 或 BtbN 的 GitHub 下載固定版本的 FFmpeg，並比對 SHA-256 |
 | `fix_python_pth()` | 修正 embed Python 的 `._pth` 以讓 import 正常 |
 
 詢問使用者的動作由呼叫端注入：`confirm_fn(title, message)` 回傳是否同意，`choose_install_mode_fn()` 回傳安裝模式，取消時回傳 `None`。服務本身不匯入 Tkinter。

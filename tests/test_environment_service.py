@@ -10,7 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from services.environment_service import MIN_PYTHON, PYTHON_EMBED_BUILDS, EnvironmentService
+from services.environment_service import (
+    FFMPEG_BUILDS,
+    MIN_PYTHON,
+    PIP_WHEEL,
+    PYTHON_EMBED_BUILDS,
+    EnvironmentService,
+)
 
 
 class FakeScheduler:
@@ -413,3 +419,79 @@ def test_connection_failure_uses_the_next_source(download):
 
 def test_every_python_build_is_pinned():
     assert all(re.fullmatch(r"[0-9a-f]{64}", sha) for _url, sha in PYTHON_EMBED_BUILDS)
+
+
+# ---------------------------------------------------------------------------
+# 下載 FFmpeg 與 pip 並驗證 SHA-256
+# ---------------------------------------------------------------------------
+
+
+def ffmpeg_zip(tag: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        for name in ("bin/ffmpeg.exe", "bin/avcodec-63.dll", "doc/readme.txt"):
+            zf.writestr(f"ffmpeg-9.1/{name}", tag * 100)
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def download_ffmpeg(make_service, monkeypatch):
+    def _run(*sources: tuple[bytes | None, str]) -> tuple[bool, list[str], int]:
+        remaining = [body for body, _ in sources]
+
+        def urlretrieve(_url, filename, reporthook=None):
+            body = remaining.pop(0)
+            if body is None:
+                raise OSError("連線失敗")
+            Path(filename).write_bytes(body)
+
+        monkeypatch.setattr("services.environment_service.urllib.request.urlretrieve", urlretrieve)
+        monkeypatch.setattr("services.environment_service.urllib.request.install_opener", lambda _opener: None)
+        monkeypatch.setattr(
+            "services.environment_service.FFMPEG_BUILDS",
+            [(f"https://example.invalid/{i}.zip", sha) for i, (_, sha) in enumerate(sources)],
+        )
+        svc = make_service()
+        ok = svc.download_ffmpeg()
+        return ok, sorted(p.name for p in svc.bin_dir.iterdir()), len(remaining)
+
+    return _run
+
+
+def test_verified_ffmpeg_is_installed(download_ffmpeg):
+    body = ffmpeg_zip("a")
+    assert download_ffmpeg((body, sha256(body))) == (True, ["avcodec-63.dll", "ffmpeg.exe"], 0)
+
+
+def test_ffmpeg_checksum_mismatch_stops_the_installation(download_ffmpeg, logs):
+    body = ffmpeg_zip("a")
+    assert download_ffmpeg((body, "0" * 64), (body, sha256(body))) == (False, [], 1)
+    assert any("SHA-256" in line for line in logs)
+
+
+@pytest.mark.parametrize("first", [None, b"<html>not a zip</html>"])
+def test_ffmpeg_uses_the_next_source_when_the_first_is_down(download_ffmpeg, first):
+    body = ffmpeg_zip("b")
+    ok, files, left = download_ffmpeg((first, "0" * 64), (body, sha256(body)))
+    assert ok and "ffmpeg.exe" in files and left == 0
+
+
+def test_pip_checksum_mismatch_runs_nothing(make_service, monkeypatch, logs):
+    monkeypatch.setattr(
+        "services.environment_service.urllib.request.urlretrieve",
+        lambda _url, filename: Path(filename).write_bytes(b"changed"),
+    )
+    monkeypatch.setattr(
+        "services.environment_service.subprocess.run", lambda *_a, **_k: pytest.fail("不該執行任何程式")
+    )
+    svc = make_service()
+    svc.py_dir.mkdir(parents=True, exist_ok=True)
+    assert not svc.install_packages_locally("cpu")
+    assert list(svc.py_dir.iterdir()) == []
+    assert any("Pip 的 SHA-256" in line for line in logs)
+
+
+def test_every_download_is_pinned():
+    for url, sha in [*FFMPEG_BUILDS, PIP_WHEEL]:
+        assert re.fullmatch(r"[0-9a-f]{64}", sha)
+        assert "latest" not in url
