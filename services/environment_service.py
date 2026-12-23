@@ -45,6 +45,12 @@ PIP_WHEEL = (
     "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb",
 )
 
+# 等同 python -m pip，但 pip 還在 wheel 檔裡。Windows 上的 pip 只有這樣執行才肯安裝自己
+RUN_PIP_FROM_WHEEL = (
+    "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+    "runpy.run_module('pip', run_name='__main__', alter_sys=True)"
+)
+
 
 class Scheduler(Protocol):
     """把工作排進 UI 主執行緒；tk.Tk 本身就符合。"""
@@ -603,9 +609,9 @@ except Exception as e:
                 return False
 
             self.log("📥 正在安裝 Pip 組件...")
-            # wheel 檔本身就能執行；setuptools 與 wheel 給還需要編譯安裝的舊套件用
+            # setuptools 與 wheel 給還需要編譯安裝的舊套件用
             subprocess.run(
-                [str(self.local_python), str(wheel / "pip"), "install", str(wheel), "setuptools", "wheel"],
+                [str(self.local_python), "-c", RUN_PIP_FROM_WHEEL, str(wheel), "install", str(wheel), "setuptools", "wheel"],
                 creationflags=self.subp_flags, check=True,
             )
             wheel.unlink(missing_ok=True)
