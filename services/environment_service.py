@@ -8,15 +8,22 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from services.download_integrity import safe_extract_zip, verified_ssl_context
+from services.download_integrity import safe_extract_zip, verified_ssl_context, verify_sha256
 
 
 # yt-dlp 自 2026.10.21 之後的版本不再支援 Python 3.10
 MIN_PYTHON = (3, 11)
 
-PYTHON_EMBED_URLS = [
-    "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
-    "https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip",
+# (網址, SHA-256)；換版本時兩者要一起更新
+PYTHON_EMBED_BUILDS = [
+    (
+        "https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip",
+        "009d6bf7e3b2ddca3d784fa09f90fe54336d5b60f0e0f305c37f400bf83cfd3b",
+    ),
+    (
+        "https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip",
+        "0d57bb6cb078b74d23dbfe91f77d6780d45bed328911609f1f7ee2ba1606bf44",
+    ),
 ]
 
 
@@ -341,8 +348,8 @@ except Exception as e:
         opener.addheaders = [("User-agent", "Mozilla/5.0")]
         urllib.request.install_opener(opener)
 
-        for attempt, url in enumerate(PYTHON_EMBED_URLS, 1):
-            self.log(f"🚀 正在下載 Python 核心 (來源 {attempt}/{len(PYTHON_EMBED_URLS)})...")
+        for attempt, (url, expected_sha256) in enumerate(PYTHON_EMBED_BUILDS, 1):
+            self.log(f"🚀 正在下載 Python 核心 (來源 {attempt}/{len(PYTHON_EMBED_BUILDS)})...")
             try:
                 self._last_log_percent = -1
                 urllib.request.urlretrieve(url, str(zip_path), reporthook=self._download_reporthook)
@@ -356,6 +363,11 @@ except Exception as e:
                     self.log(f"⚠️ 來源 {attempt} 下載的檔案損壞，嘗試下一個...")
                     zip_path.unlink(missing_ok=True)
                     continue
+
+                if not verify_sha256(zip_path, expected_sha256):
+                    zip_path.unlink(missing_ok=True)
+                    self.log("❌ Python 安裝檔的 SHA-256 與官方版本不符，檔案可能遭到竄改，已停止安裝。")
+                    return False
 
                 self.log("📦 正在解壓縮 Python...")
                 safe_extract_zip(zip_path, self.py_dir)
@@ -371,7 +383,7 @@ except Exception as e:
                     self.log("   ⚠️ 寫入路徑失敗，目標目錄可能在下載過程中消失或被鎖定。")
                     self.log(f"   目標路徑: {zip_path}")
                 zip_path.unlink(missing_ok=True)
-                if attempt < len(PYTHON_EMBED_URLS):
+                if attempt < len(PYTHON_EMBED_BUILDS):
                     self.log("🔄 嘗試下一個備用來源...")
 
         self.log("❌ Python 核心所有下載來源均失敗。")

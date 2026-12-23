@@ -1,13 +1,16 @@
 """環境服務不需要 Tkinter；彈窗、排程與硬體偵測都由測試提供。"""
+import hashlib
+import io
 import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from services.environment_service import MIN_PYTHON, PYTHON_EMBED_URLS, EnvironmentService
+from services.environment_service import MIN_PYTHON, PYTHON_EMBED_BUILDS, EnvironmentService
 
 
 class FakeScheduler:
@@ -268,7 +271,7 @@ def test_build_python_env_is_isolated(make_service, monkeypatch):
 
 
 def test_every_download_meets_the_minimum_python():
-    versions = [re.search(r"/python/(\d+)\.(\d+)\.", url) for url in PYTHON_EMBED_URLS]
+    versions = [re.search(r"/python/(\d+)\.(\d+)\.", url) for url, _sha256 in PYTHON_EMBED_BUILDS]
     assert versions
     assert all(v and (int(v[1]), int(v[2])) >= MIN_PYTHON for v in versions)
 
@@ -339,3 +342,74 @@ def test_setup_keeps_supported_python(setup_env, pth_name):
     svc.async_setup_environment("auto")
     assert actions == ["check"]
     assert svc.local_python.read_bytes() == b"old"
+
+
+# ---------------------------------------------------------------------------
+# 下載 Python 並驗證 SHA-256
+# ---------------------------------------------------------------------------
+
+
+def embed_zip(tag: str) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr("python.exe", tag * 2000)
+        zf.writestr("python311._pth", "python311.zip\n.\n#import site\n")
+    return buffer.getvalue()
+
+
+@pytest.fixture
+def download(make_service, monkeypatch):
+    """每個來源給 (實際內容, 釘選的雜湊值)；內容為 None 代表連線失敗。"""
+
+    def _run(*sources: tuple[bytes | None, str]) -> tuple[bool, EnvironmentService, list[str]]:
+        requested: list[str] = []
+        contents = {f"https://example.invalid/{i}.zip": body for i, (body, _) in enumerate(sources)}
+
+        def urlretrieve(url, filename, reporthook=None):
+            requested.append(url)
+            if contents[url] is None:
+                raise OSError("連線失敗")
+            Path(filename).write_bytes(contents[url])
+
+        monkeypatch.setattr("services.environment_service.urllib.request.urlretrieve", urlretrieve)
+        monkeypatch.setattr("services.environment_service.urllib.request.install_opener", lambda _opener: None)
+        monkeypatch.setattr(
+            "services.environment_service.PYTHON_EMBED_BUILDS",
+            [(url, sha) for url, (_, sha) in zip(contents, sources, strict=True)],
+        )
+        svc = make_service()
+        return svc.download_portable_python(), svc, requested
+
+    return _run
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_verified_python_is_installed(download):
+    body = embed_zip("a")
+    ok, svc, _ = download((body, sha256(body)))
+    assert ok
+    assert svc.local_python.exists()
+    assert not (svc.py_dir / "py.zip").exists()
+
+
+def test_checksum_mismatch_stops_the_installation(download, logs):
+    body = embed_zip("a")
+    ok, svc, requested = download((body, "0" * 64), (body, sha256(body)))
+    assert not ok
+    assert len(requested) == 1
+    assert list(svc.py_dir.iterdir()) == []
+    assert any("SHA-256" in line for line in logs)
+
+
+def test_connection_failure_uses_the_next_source(download):
+    body = embed_zip("b")
+    ok, _, requested = download((None, "0" * 64), (body, sha256(body)))
+    assert ok
+    assert len(requested) == 2
+
+
+def test_every_python_build_is_pinned():
+    assert all(re.fullmatch(r"[0-9a-f]{64}", sha) for _url, sha in PYTHON_EMBED_BUILDS)
