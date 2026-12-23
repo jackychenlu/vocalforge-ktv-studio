@@ -182,7 +182,7 @@ MDX 模型失敗時自動回退 `htdemucs.yaml` 重試一次。GPU 核心不相�
 | `diagnose_gpu()` | 檢測 GPU 核心，需要修復時回傳詢問視窗的標題與內容 |
 | `build_python_env(lib_dir, include_gpu_runtime)` | 建立子程序用的隔離環境變數（PYTHONPATH、PATH） |
 | `install_packages_locally(install_mode)` | 安裝 pip 與 AI 套件（CPU / GPU / both / auto） |
-| `download_portable_python()` | 下載 Python embed zip，驗證後解壓 |
+| `download_portable_python()` | 下載 Python 3.11 以上的 embed zip，驗證後解壓。環境部署遇到較舊的版本會更換，失敗時還原 |
 | `download_ffmpeg()` | 從 BtbN 或 gyan.dev 下載 FFmpeg |
 | `fix_python_pth()` | 修正 embed Python 的 `._pth` 以讓 import 正常 |
 
