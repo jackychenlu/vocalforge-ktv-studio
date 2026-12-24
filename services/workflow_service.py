@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from services.stem_index import StemIndex
 from services.task_result import TaskResult
 
 if TYPE_CHECKING:
@@ -37,6 +38,7 @@ class WorkflowSettings:
     force_1080p: bool
     subtitle_mode: str  # none / srt_only / mux
     local_subtitle: str
+    pitch_shift: int  # 半音，-6 到 6；0 為原 key
     # 純下載
     download_type: str  # both / mp3 / mp4
     download_quality: str
@@ -95,7 +97,18 @@ class WorkflowService:
             video=video, vocal=vocal, instrumental=instrumental,
             subtitle=subtitle, output=str(output), fmt=fmt,
             track_mode=s.track_mode, vocal_mix=s.vocal_mix, force_1080p=s.force_1080p,
+            pitch_shift=s.pitch_shift,
         )
+
+    def _output_file(self, output_dir: str, stem: str, fmt: str) -> Path:
+        """變調版另外命名，同一首歌可以同時保留好幾個 key。"""
+        shift = self._settings().pitch_shift
+        suffix = f"_{shift:+d}key" if shift else ""
+        return Path(output_dir) / f"{stem}_KTV{suffix}.{fmt}"
+
+    def _separation_options(self) -> dict[str, object]:
+        s = self._settings()
+        return {"format": s.output_format, "model": s.model, "overlap": s.overlap, "denoise": s.denoise}
 
     # ------------------------------------------------------------------
     # YouTube 一鍵轉 KTV
@@ -137,6 +150,7 @@ class WorkflowService:
 
         # 3. 執行分離
         self._progress(40, "正在分離人聲與伴奏")
+        options = self._separation_options()
         if not self._separate(audio_file, output_dir).success:
             self.log("❌ 音訊分離失敗。")
             return TaskResult(success=False, error="separation_failed")
@@ -145,11 +159,12 @@ class WorkflowService:
         if not (vocal and instrumental):
             self.log("❌ 找不到分離後的必要檔案 (人聲或伴奏)。")
             return TaskResult(success=False, error="missing_stems")
+        StemIndex(output_dir, self.log).remember(video_file, options, vocal, instrumental)
 
         # 4. 合成 KTV 影片
         fmt = self._settings().video_format
         self._progress(80, f"正在合成 {fmt.upper()} 伴唱帶")
-        output_file = Path(output_dir) / f"{video_path.stem}_KTV.{fmt}"
+        output_file = self._output_file(output_dir, video_path.stem, fmt)
         subtitle = self._dl.last_downloaded_subtitle if subtitle_mode == "mux" else None
         if not self._build_video(video_file, vocal, instrumental, subtitle, output_file, fmt).success:
             self.log(f"❌ {fmt.upper()} 合成失敗。")
@@ -183,25 +198,69 @@ class WorkflowService:
     def local_ktv_batch(
         self, videos: Sequence[str], on_item: Callable[[int], None] = lambda _index: None
     ) -> TaskResult:
+        """有影片沒完成時 success 為 False：取消時 error 是 CANCELLED，否則是失敗的檔名。"""
         output_dir = self._settings().output_dir
         os.makedirs(output_dir, exist_ok=True)
         total = len(videos)
+        failed: list[str] = []
         for i, video in enumerate(videos):
             if self.cancel_event.is_set():
                 self.log("🛑 批次處理已中止。")
                 break
             self.log(f"\n--- 正在處理 ({i + 1}/{total}): {os.path.basename(video)} ---")
             on_item(i)
-            self._local_ktv(video, output_dir, i, total)
+            if not self._local_ktv(video, output_dir, i, total):
+                failed.append(os.path.basename(video))
 
+        if self.cancel_event.is_set():
+            return TaskResult(success=False, path=output_dir, error=CANCELLED)
         self._progress(100, "批次處理完成")
         self.log("\n✨ 所有影片批次處理任務已結束！")
+        return self._batch_result(failed, output_dir)
+
+    def _batch_result(self, failed: list[str], output_dir: str) -> TaskResult:
+        if failed:
+            self.log(f"⚠️ {len(failed)} 個檔案沒有完成：{', '.join(failed)}")
+            return TaskResult(success=False, path=output_dir, error="\n".join(failed))
         return TaskResult(success=True, path=output_dir)
 
-    def _local_ktv(self, video: str, output_dir: str, index: int, total: int) -> None:
+    def _local_ktv(self, video: str, output_dir: str, index: int, total: int) -> bool:
         def progress(fraction: float, text: str) -> None:
             self._progress(int(index / total * 100) + int(int(100 / total) * fraction), f"{text} ({index + 1}/{total})")
 
+        stem = Path(video).stem
+        if not os.path.exists(video):
+            self.log(f"⚠️ 找不到檔案: {video}")
+            return False
+
+        stems = StemIndex(output_dir, self.log)
+        options = self._separation_options()
+        reusable = stems.find(video, options)
+        if reusable:
+            self.log("  ⚡ 這支影片已經分離過，直接沿用人聲與伴奏，只重新合成影片。")
+            vocal, instrumental = reusable
+        else:
+            separated = self._separate_local_video(video, output_dir, progress)
+            if not separated:
+                return False
+            vocal, instrumental = separated
+            stems.remember(video, options, vocal, instrumental)
+
+        fmt = self._settings().video_format
+        progress(0.8, f"正在合成 {fmt.upper()}")
+        output_file = self._output_file(output_dir, stem, fmt)
+        subtitle = self._find_local_subtitle(video)
+        if subtitle:
+            self.log(f"  > 套用字幕: {os.path.basename(subtitle)}")
+        if not self._build_video(video, vocal, instrumental, subtitle, output_file, fmt).success:
+            self.log(f"❌ {stem} {fmt.upper()} 合成失敗。")
+            return False
+        self.log(f"✅ 成功生成 {fmt.upper()}: {output_file.name}")
+        return True
+
+    def _separate_local_video(
+        self, video: str, output_dir: str, progress: Callable[[float, str], None]
+    ) -> tuple[str, str] | None:
         stem = Path(video).stem
         temp_audio = str(Path(output_dir) / f"{stem}_temp_audio.mp3")
 
@@ -211,30 +270,19 @@ class WorkflowService:
         extracted = self._ffmpeg.extract_audio(video, temp_audio)
         if not extracted.success:
             self.log(f"  ❌ 音訊擷取失敗: {extracted.error}")
-            return
+            return None
 
         # 2. 執行分離
         progress(0.3, "正在 AI 分離")
         if not self._separate(temp_audio, output_dir).success:
             self.log(f"❌ {stem} 音訊分離失敗。")
-            return
+            return None
         self.log("  > 正在整理產出檔案...")
         vocal, instrumental = self._consolidate(temp_audio, video, output_dir)
         if not (vocal and instrumental):
             self.log(f"❌ {stem} 找不到分離後的必要檔案。")
-            return
-
-        # 3. 合成 KTV 影片
-        fmt = self._settings().video_format
-        progress(0.8, f"正在合成 {fmt.upper()}")
-        output_file = Path(output_dir) / f"{stem}_KTV.{fmt}"
-        subtitle = self._find_local_subtitle(video)
-        if subtitle:
-            self.log(f"  > 套用字幕: {os.path.basename(subtitle)}")
-        if self._build_video(video, vocal, instrumental, subtitle, output_file, fmt).success:
-            self.log(f"✅ 成功生成 {fmt.upper()}: {output_file.name}")
-        else:
-            self.log(f"❌ {stem} {fmt.upper()} 合成失敗。")
+            return None
+        return vocal, instrumental
 
     def _find_local_subtitle(self, video: str) -> str | None:
         """優先使用手動選擇的字幕；否則自動比對影片同名 .srt。"""
@@ -306,12 +354,14 @@ class WorkflowService:
         output_dir = self._settings().output_dir
         Path(output_dir).mkdir(parents=True, exist_ok=True)
         total = len(files)
+        failed: list[str] = []
         for i, input_file in enumerate(files):
             if self.cancel_event.is_set():
                 self.log("🛑 批次分離已中止。")
                 break
             if not os.path.exists(input_file):
                 self.log(f"⚠️ 找不到檔案: {input_file}")
+                failed.append(os.path.basename(input_file))
                 continue
             name = os.path.basename(input_file)
             self.log(f"--- 正在處理 ({i + 1}/{total}): {name} ---")
@@ -320,8 +370,9 @@ class WorkflowService:
                 self.log(f"✅ 檔案處理完成: {name}")
             else:
                 self.log(f"❌ 檔案處理失敗: {name}，請檢查上方日誌。")
+                failed.append(name)
 
         if self.cancel_event.is_set():
             return TaskResult(success=False, error=CANCELLED)
         self._progress(100, "全部完成")
-        return TaskResult(success=True, path=output_dir)
+        return self._batch_result(failed, output_dir)

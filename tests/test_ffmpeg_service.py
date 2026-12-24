@@ -110,6 +110,22 @@ def test_force_1080p_reencodes_with_padding(recorded, media, tmp_path):
     assert "pad=1920:1080" in vf
 
 
+@pytest.mark.parametrize("track_mode", ["dual", "lr"])
+@pytest.mark.parametrize(("filters", "expected"), [(" ..C rubberband  A->A ", "rubberband=pitch="), ("", "asetrate=")])
+def test_key_change_command(monkeypatch, media, tmp_path, logs, track_mode, filters, expected):
+    svc = FfmpegService(Path("ffmpeg.exe"), logs.append)
+    commands: list[list[str]] = []
+
+    def fake_run(cmd, _label):
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, filters, "")
+
+    monkeypatch.setattr(svc, "_run", fake_run)
+    assert build(svc, media, tmp_path / "out.mkv", track_mode=track_mode, pitch_shift=-2).success
+    assert values_after(commands[-1], "-filter_complex")[0].count(expected) == 2  # 人聲與伴奏都要變調
+    assert "降 2 key" in values_after(commands[-1], "-metadata:s:a:0")[0]
+
+
 def test_missing_input_does_not_run_ffmpeg(recorded, media, tmp_path):
     svc, commands = recorded
     Path(media["vocal"]).unlink()
@@ -227,3 +243,43 @@ def test_real_extract_and_merge(real_media, tmp_path, logs):
     failed = svc.extract_audio(str(tmp_path / "none.mp4"), str(tmp_path / "x.mp3"))
     assert not failed.success
     assert failed.error
+
+
+SEMITONE = 2 ** (1 / 12)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("has_rubberband", [None, False])  # None：由 FFmpeg 自己回報；False：強制走備用方式
+@pytest.mark.parametrize("track_mode", ["dual", "lr"])
+@pytest.mark.parametrize("shift", [-5, 4])
+def test_real_key_change(real_media, tmp_path, logs, has_rubberband, track_mode, shift):
+    svc = FfmpegService(Path(FFMPEG), logs.append)
+    svc._has_rubberband = has_rubberband
+    out = tmp_path / "key.mkv"
+    result = build(svc, real_media, out, track_mode=track_mode, pitch_shift=shift)
+    assert result.success, result.error
+
+    voc, inst = (round(freq * SEMITONE**shift) for freq in (VOCAL_HZ, INST_HZ))
+    voc_channel = 1 if track_mode == "lr" else 0
+    assert band_level(out, 0, voc_channel, voc) - band_level(out, 0, voc_channel, VOCAL_HZ) > 15
+    inst_stream = 0 if track_mode == "lr" else 1
+    assert band_level(out, inst_stream, 0, inst) - band_level(out, inst_stream, 0, INST_HZ) > 15
+
+    duration = float(subprocess.run(
+        [FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
+        check=True, capture_output=True, encoding="utf-8",
+    ).stdout)
+    assert duration == pytest.approx(2, abs=0.15)
+
+
+@needs_ffmpeg
+def test_real_merge_keeps_the_original_loudness(tmp_path, logs):
+    freqs = (300, 1000, 3000)
+    stems = []
+    for freq in freqs:
+        stems.append(str(tmp_path / f"{freq}.wav"))
+        run_ffmpeg("-f", "lavfi", "-i", f"sine=f={freq}:d=2:r=44100", "-ac", "2", stems[-1])
+    merged = tmp_path / "merged.wav"
+    assert FfmpegService(Path(FFMPEG), logs.append).merge_stems(stems, str(merged)).success
+    for freq, stem in zip(freqs, stems):
+        assert band_level(merged, 0, 0, freq) == pytest.approx(band_level(Path(stem), 0, 0, freq), abs=1)

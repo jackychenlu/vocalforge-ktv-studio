@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from services.stem_index import INDEX_NAME
 from services.task_result import TaskResult
 from services.workflow_service import CANCELLED, WorkflowService, WorkflowSettings
 
@@ -59,9 +60,12 @@ class FakeServices:
         self.after_separation()
         return TaskResult(success=ok)
 
-    def consolidate_stems(self, _audio, _video, _output_dir, fmt):
+    def consolidate_stems(self, _audio, video, output_dir, fmt):
         ok = self._record("consolidate", fmt=fmt)
-        return ("voc", "inst" if ok else None)
+        paths = [Path(output_dir) / f"{Path(video).stem}_{role}.{fmt}" for role in ("vocals", "instrumental")]
+        for path in paths:
+            path.write_bytes(b"stem")
+        return (str(paths[0]), str(paths[1]) if ok else None)
 
     # FfmpegService
     def extract_audio(self, video, output):
@@ -88,7 +92,7 @@ def settings(out) -> dict:
         "value": WorkflowSettings(
             output_dir=str(out), output_format="mp3", device="cpu", model="a.onnx", overlap=0.5, denoise=True,
             video_format="mkv", track_mode="dual", vocal_mix=0.3, force_1080p=False,
-            subtitle_mode="none", local_subtitle="",
+            subtitle_mode="none", local_subtitle="", pitch_shift=0,
             download_type="both", download_quality="1080", separate_download=False,
             download_sep_format="wav", download_sep_model="b.onnx",
         )
@@ -166,7 +170,8 @@ def test_local_batch_continues_after_a_failure(workflow, services, make_file, tm
     videos = [str(make_file(tmp_path / f"{n}.mp4")) for n in ("a", "b")]
     services.fail = {"extract"}
     seen = []
-    assert workflow.local_ktv_batch(videos, on_item=seen.append).success
+    result = workflow.local_ktv_batch(videos, on_item=seen.append)
+    assert (result.success, result.error) == (False, "a.mp4\nb.mp4")
     assert seen == [0, 1]
     assert services.steps() == ["extract", "extract"]
     assert sum("音訊擷取失敗" in line for line in logs) == 2
@@ -194,8 +199,67 @@ def test_local_batch_uses_settings_changed_midway(workflow, services, change, ma
 def test_local_batch_stops_when_cancelled(workflow, services, cancel_event, make_file, tmp_path):
     videos = [str(make_file(tmp_path / f"{n}.mp4")) for n in ("a", "b")]
     services.after_separation = cancel_event.set
-    workflow.local_ktv_batch(videos)
+    result = workflow.local_ktv_batch(videos)
+    assert (result.success, result.error) == (False, CANCELLED)
     assert services.steps().count("separate") == 1
+
+
+def test_local_batch_reports_only_the_failed_videos(workflow, make_file, tmp_path):
+    videos = [str(tmp_path / "gone.mp4"), str(make_file(tmp_path / "a.mp4"))]
+    result = workflow.local_ktv_batch(videos)
+    assert (result.success, result.error) == (False, "gone.mp4")
+
+
+# ---------------------------------------------------------------------------
+# 升降 key 與沿用分離結果
+# ---------------------------------------------------------------------------
+
+
+def test_key_change_reuses_stems_and_keeps_the_original_file(workflow, services, change, make_file, tmp_path, out):
+    video = str(make_file(tmp_path / "a.mp4"))
+    for shift in (0, -3, 2):
+        change(pitch_shift=shift)
+        assert workflow.local_ktv_batch([video]).success
+
+    assert services.steps() == ["extract", "separate", "consolidate", "mux", "mux", "mux"]
+    muxes = services.kwargs("mux")
+    assert [m["pitch_shift"] for m in muxes] == [0, -3, 2]
+    assert [Path(m["output"]).name for m in muxes] == ["a_KTV.mkv", "a_KTV_-3key.mkv", "a_KTV_+2key.mkv"]
+    assert {m["instrumental"] for m in muxes} == {str(out / "a_instrumental.mp3")}
+
+
+def test_downloaded_video_can_be_remixed_from_the_local_tab(workflow, services, change, out):
+    assert workflow.youtube_ktv(URL).success
+    change(pitch_shift=1, video_format="mp4", vocal_mix=0.0)
+    assert workflow.local_ktv_batch([str(out / "Song.mp4")]).success
+    assert services.steps().count("separate") == 1
+
+
+@pytest.mark.parametrize("changed", ["model", "video", "stem", "stem_deleted", "index_broken"])
+def test_stems_are_not_reused_after_a_change(workflow, services, change, make_file, tmp_path, out, changed):
+    video = make_file(tmp_path / "a.mp4")
+    workflow.local_ktv_batch([str(video)])
+    if changed == "model":
+        change(model="htdemucs.yaml")
+    elif changed == "video":
+        video.write_bytes(b"another video")
+    elif changed == "stem":
+        (out / "a_vocals.mp3").write_bytes(b"overwritten")
+    elif changed == "stem_deleted":
+        (out / "a_instrumental.mp3").unlink()
+    else:
+        (out / INDEX_NAME).write_text("{", encoding="utf-8")
+    assert workflow.local_ktv_batch([str(video)]).success
+    assert services.steps().count("separate") == 2
+
+
+def test_failed_separation_is_not_remembered(workflow, services, make_file, tmp_path):
+    video = str(make_file(tmp_path / "a.mp4"))
+    services.fail = {"consolidate"}
+    assert not workflow.local_ktv_batch([video]).success
+    services.fail = set()
+    assert workflow.local_ktv_batch([video]).success
+    assert services.steps().count("separate") == 2
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +312,7 @@ def test_pure_download_cancelled(workflow, services, change, cancel_event):
 
 def test_separate_batch_skips_missing_files(workflow, services, make_file, tmp_path, out):
     files = [str(tmp_path / "gone.mp3"), str(make_file(tmp_path / "a.mp3"))]
-    assert workflow.separate_batch(files) == TaskResult(success=True, path=str(out))
+    assert workflow.separate_batch(files) == TaskResult(success=False, path=str(out), error="gone.mp3")
     assert [s["input"] for s in services.kwargs("separate")] == ["a.mp3"]
 
 

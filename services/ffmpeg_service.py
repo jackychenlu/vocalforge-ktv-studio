@@ -5,6 +5,12 @@ from typing import Callable
 
 from services.task_result import TaskResult
 
+PITCH_SAMPLE_RATE = 44100
+
+
+def pitch_label(semitones: int) -> str:
+    return f"{'升' if semitones > 0 else '降'} {abs(semitones)} key" if semitones else "原 key"
+
 
 class FfmpegService:
     def __init__(
@@ -18,6 +24,7 @@ class FfmpegService:
         self.log = log_fn
         self.subp_flags = subp_flags
         self.dlog = debug_log_fn if debug_log_fn is not None else lambda msg: None
+        self._has_rubberband: bool | None = None
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -47,6 +54,25 @@ class FfmpegService:
         self.dlog(f"[{label}-RC ] {result.returncode}")
         return result
 
+    def _pitch_filter(self, semitones: int, voice: bool) -> str:
+        """回傳接在音軌濾鏡前面的升降 key 片段（含結尾逗號）；不改速度。0 則回傳空字串。"""
+        if not semitones:
+            return ""
+        if self._has_rubberband is None:
+            self._has_rubberband = " rubberband " in self._run(
+                [str(self.ffmpeg_exe), "-hide_banner", "-filters"], "FILTERS"
+            ).stdout
+        ratio = 2 ** (semitones / 12)
+        if self._has_rubberband:
+            # 保留共振峰，人聲升降 key 後才不會變成卡通音
+            formant = ":formant=preserved" if voice else ""
+            return f"rubberband=pitch={ratio:.6f}{formant},"
+        self.log("  ⚠️ 目前的 FFmpeg 沒有 rubberband，改用較簡單的變調方式，音質會差一些。")
+        return (
+            f"aresample={PITCH_SAMPLE_RATE},asetrate={PITCH_SAMPLE_RATE * ratio:.0f},"
+            f"aresample={PITCH_SAMPLE_RATE},atempo={1 / ratio:.6f},"
+        )
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -68,7 +94,8 @@ class FfmpegService:
         for f in stems:
             inputs.extend(["-i", str(f)])
         filter_str = "".join(f"[{i}:a]" for i in range(n))
-        filter_str += f"amix=inputs={n}:duration=first[out]"
+        # normalize=0：各音軌直接相加才是原本的音量；預設會除以音軌數，伴奏會小聲約 10 dB
+        filter_str += f"amix=inputs={n}:duration=first:normalize=0,alimiter=limit=0.97:level=false[out]"
         cmd = [str(self.ffmpeg_exe), "-y"] + inputs + [
             "-filter_complex", filter_str, "-map", "[out]", "-b:a", "320k", str(output),
         ]
@@ -89,6 +116,7 @@ class FfmpegService:
         track_mode: str,
         vocal_mix: float,
         force_1080p: bool,
+        pitch_shift: int = 0,
     ) -> TaskResult:
         vfmt = fmt.upper()
         instrumental_mix = 1.0 - vocal_mix
@@ -100,6 +128,8 @@ class FfmpegService:
             self.log(f"🎚️ 導唱混合比例：人聲 {vocal_pct}% / 伴奏 {inst_pct}%")
         else:
             self.log("🎚️ 目前為左伴唱／右人聲模式，混合比例設定不套用於此模式。")
+        if pitch_shift:
+            self.log(f"🎼 伴奏與人聲一起{pitch_label(pitch_shift)}，速度不變。")
         if force_1080p:
             self.log("🖼️ 已啟用強制等比輸出 1080p，必要時會補黑邊。")
 
@@ -127,32 +157,42 @@ class FfmpegService:
             return TaskResult(success=False, error="missing_files")
 
         cmd = [str(self.ffmpeg_exe), "-y", "-i", str(video)]
+        vocal_pitch = self._pitch_filter(pitch_shift, voice=True)
+        inst_pitch = self._pitch_filter(pitch_shift, voice=False)
+        key_title = f"，{pitch_label(pitch_shift)}" if pitch_shift else ""
 
         if track_mode == "lr":
             cmd += ["-i", str(instrumental), "-i", str(vocal)]
             audio_filter = (
-                "[1:a]pan=mono|c0=c0[inst_mono];"
-                "[2:a]pan=mono|c0=c0[voc_mono];"
+                f"[1:a]{inst_pitch}pan=mono|c0=c0[inst_mono];"
+                f"[2:a]{vocal_pitch}pan=mono|c0=c0[voc_mono];"
                 "[inst_mono][voc_mono]amerge=inputs=2[lr]"
             )
             audio_maps = [
                 "-map", "0:v",
                 "-map", "[lr]",
-                "-metadata:s:a:0", "title=左伴唱／右人聲",
+                "-metadata:s:a:0", f"title=左伴唱／右人聲{key_title}",
                 "-ac", "2",
             ]
         else:
             cmd += ["-i", str(vocal), "-i", str(instrumental)]
-            audio_filter = (
-                f"[1:a][2:a]amix=inputs=2:duration=first:"
-                f"weights='{vocal_mix:.2f} {instrumental_mix:.2f}'[mix]"
-            )
+            mix = f"amix=inputs=2:duration=first:weights='{vocal_mix:.2f} {instrumental_mix:.2f}'[mix]"
+            if pitch_shift:
+                audio_filter = (
+                    f"[1:a]{vocal_pitch}anull[voc];"
+                    f"[2:a]{inst_pitch}asplit=2[inst][inst_only];"
+                    f"[voc][inst]{mix}"
+                )
+                inst_map = "[inst_only]"
+            else:
+                audio_filter = f"[1:a][2:a]{mix}"
+                inst_map = "2:a"
             audio_maps = [
                 "-map", "0:v",
                 "-map", "[mix]",
-                "-map", "2:a",
-                "-metadata:s:a:0", f"title=導唱 (人聲{vocal_pct}% + 伴奏{inst_pct}%)",
-                "-metadata:s:a:1", "title=伴唱 (純伴奏)",
+                "-map", inst_map,
+                "-metadata:s:a:0", f"title=導唱 (人聲{vocal_pct}% + 伴奏{inst_pct}%{key_title})",
+                "-metadata:s:a:1", f"title=伴唱 (純伴奏{key_title})",
             ]
 
         # Count -i flags now to get correct subtitle input index

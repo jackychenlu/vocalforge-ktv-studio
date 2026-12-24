@@ -10,7 +10,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import multiprocessing
 from services.task_runner import TaskRunner
-from services.ffmpeg_service import FfmpegService
+from services.ffmpeg_service import FfmpegService, pitch_label
 from services.download_service import DownloadService
 from services.separation_service import SeparationService
 from services.environment_service import EnvironmentService
@@ -811,6 +811,29 @@ class VocalForgeStudioApp:
         tk.Label(mix_row, text="人聲越高，越適合跟唱練習", fg=self.ui["hint"], font=self.fonts["small"]).pack(side=tk.LEFT, padx=5)
         self.update_vocal_mix_label()
 
+        # 升降 key 列
+        self.key_row = tk.Frame(self.settings_body)
+        key_row = self.key_row
+        key_row.pack(fill=tk.X, pady=2)
+        self.pitch_shift_var = tk.IntVar(value=0)
+        self.pitch_shift_label_var = tk.StringVar(value=pitch_label(0))
+        tk.Label(key_row, text="升降 Key:", font=self.fonts["body"]).pack(side=tk.LEFT)
+        tk.Scale(
+            key_row,
+            from_=-6, to=6,
+            orient=tk.HORIZONTAL,
+            showvalue=False,
+            resolution=1,
+            length=180,
+            variable=self.pitch_shift_var,
+            command=lambda value: self.pitch_shift_label_var.set(pitch_label(int(float(value)))),
+            font=self.fonts["small"],
+        ).pack(side=tk.LEFT, padx=5)
+        tk.Label(key_row, textvariable=self.pitch_shift_label_var, width=10, anchor="w", font=self.fonts["body"]).pack(side=tk.LEFT, padx=5)
+        tk.Label(
+            key_row, text="速度不變；分離過的影片換 key 只需重新合成", fg=self.ui["hint"], font=self.fonts["small"],
+        ).pack(side=tk.LEFT, padx=5)
+
         # 額外影片選項列
         self.extra_video_row = tk.Frame(self.settings_body)
         extra_video_row = self.extra_video_row
@@ -962,8 +985,9 @@ class VocalForgeStudioApp:
             else:
                 row.pack(fill=tk.X, pady=2)
 
-        # 額外影片選項只在 KTV 影片流程顯示；YouTube CC 僅在第 1 籤頁顯示
+        # 升降 key 與額外影片選項只在 KTV 影片流程顯示；YouTube CC 僅在第 1 籤頁顯示
         if current_tab in (0, 2):
+            self.key_row.pack(fill=tk.X, pady=2)
             self.extra_video_row.pack(fill=tk.X, pady=2)
             self.force_1080p_chk.pack(side=tk.LEFT)
             self.yt_cc_chk.pack_forget()
@@ -972,6 +996,7 @@ class VocalForgeStudioApp:
             else:
                 self.yt_cc_var.set(False)
         else:
+            self.key_row.pack_forget()
             self.extra_video_row.pack_forget()
             if current_tab != 0:
                 self.yt_cc_var.set(False)
@@ -1081,7 +1106,10 @@ class VocalForgeStudioApp:
         result = self.workflows.local_ktv_batch(
             videos, on_item=lambda index: self.root.after(0, lambda: highlight(index))
         )
-        self._notify_done("完成", f"已完成 {len(videos)} 個影片的處理！\n檔案已儲存至: {result.path}", result.path)
+        if result.success:
+            self._notify_done("完成", f"已完成 {len(videos)} 個影片的處理！\n檔案已儲存至: {result.path}", result.path)
+        elif result.error != CANCELLED:
+            self._notify_partial_failure(result.error, len(videos))
 
     def start_pure_download(self):
         """純下載邏輯：不進行 AI 分離與合成"""
@@ -1404,6 +1432,7 @@ class VocalForgeStudioApp:
             force_1080p=self.force_1080p_var.get(),
             subtitle_mode=self.yt_subtitle_mode_var.get() if self.yt_cc_var.get() else "none",
             local_subtitle=self.local_subtitle_var.get(),
+            pitch_shift=int(self.pitch_shift_var.get()),
             download_type=self.dl_type_var.get(),
             download_quality=self.dl_quality_var.get(),
             separate_download=self.dl_do_separate_var.get(),
@@ -1424,6 +1453,12 @@ class VocalForgeStudioApp:
         self.root.after(0, lambda: messagebox.showinfo(title, message))
         if os.name == 'nt' and output_dir and os.path.exists(output_dir):
             self.root.after(100, lambda: os.startfile(output_dir))
+
+    def _notify_partial_failure(self, failed_names: str | None, total: int) -> None:
+        names = (failed_names or "").split("\n")
+        shown = "\n".join(names[:10]) + (f"\n…等 {len(names)} 個" if len(names) > 10 else "")
+        self.root.after(0, lambda: messagebox.showwarning(
+            "部分失敗", f"{total} 個檔案中有 {len(names)} 個沒有完成：\n{shown}\n\n請查看日誌。"))
 
     def finish_processing(self):
         self.is_processing = False
@@ -1446,6 +1481,8 @@ class VocalForgeStudioApp:
         result = self.workflows.separate_batch(files)
         if result.success:
             self._notify_done("成功", f"批次處理完成！\n已處理 {len(files)} 個檔案。", result.path)
+        elif result.error != CANCELLED:
+            self._notify_partial_failure(result.error, len(files))
 
 if __name__ == "__main__":
     root = ctk.CTk()
