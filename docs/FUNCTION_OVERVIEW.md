@@ -68,7 +68,7 @@ VocalForgeStudioApp
 3. audio-separator AI 分離人聲與伴奏。
 4. FFmpeg 合成 KTV 影片（MKV 或 MP4）。
 
-可設定：AI 模型、CPU/GPU、音訊輸出格式、KTV 影片格式、音軌模式（雙音軌 / 左伴唱右人聲）、導唱混合比例、強制 1080p、CC 字幕（僅下載 SRT / 下載並封裝）。
+可設定：AI 模型、CPU/GPU、音訊輸出格式、KTV 影片格式、音軌模式（雙音軌 / 左伴唱右人聲）、導唱混合比例、升降 key、強制 1080p、CC 字幕（僅下載 SRT / 下載並封裝）。
 
 ### Tab 2 — YouTube 下載 MP3/MP4
 
@@ -145,7 +145,7 @@ batch_process → workflows.separate_batch（逐一處理）
 | 方法 | 說明 |
 |---|---|
 | `extract_audio(video, output_mp3)` | FFmpeg 從影片抽出 320k MP3 |
-| `merge_stems(stems, output)` | 用 `amix` 合併多個音軌（Demucs 多音軌用） |
+| `merge_stems(stems, output)` | 用 `amix` 相加多個音軌，維持原本音量（Demucs 多音軌用） |
 | `build_ktv_video(...)` | 合成 KTV 影片，支援雙音軌、左伴右人聲、SRT/mov_text 字幕、強制 1080p |
 
 字幕 input index 動態計算（`sum(1 for x in cmd if x == "-i")`），不受輸入數量影響。
@@ -214,7 +214,8 @@ Demucs 模型輸出 Bass/Drums/Other 等多音軌，`consolidate_stems` 會用 F
 | YouTube 影片 | `<安全標題>_<video_id>.mp4` |
 | 人聲 | `<影片名>_vocals.<fmt>` |
 | 伴奏 | `<影片名>_instrumental.<fmt>` |
-| KTV 影片 | `<影片名>_KTV.<mkv\|mp4>` |
+| KTV 影片 | `<影片名>_KTV.<mkv\|mp4>`；升降 key 時為 `<影片名>_KTV_<+2>key.<mkv\|mp4>` |
+| 分離紀錄 | `.vocalforge_stems.json`（刪除後下次會重新分離） |
 | 字幕 | `<影片名>.srt` |
 
 音訊分離格式可選 MP3 / WAV / FLAC。

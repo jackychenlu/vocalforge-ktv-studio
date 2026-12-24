@@ -8,6 +8,8 @@ VocalForge KTV Studio 是一套 Windows 桌面工具，用於 YouTube 下載、A
 - YouTube MP3 / MP4 純下載
 - 本地音檔批次分離人聲與伴奏
 - 本地影片批次轉 KTV 影片（支援自動或手動帶入 SRT 字幕）
+- 升降 Key（±6 個半音，速度不變），同一首歌可以保留多個 key 的版本
+- 換 key、導唱比例、音軌模式或影片格式時沿用已分離的音軌，不必重跑 AI 分離
 - 支援 MKV / MP4 輸出
 - 支援 YouTube CC 字幕下載與封裝
 - 支援 CPU 與 NVIDIA GPU 運算環境
@@ -26,6 +28,7 @@ services/
   separation_service.py       audio-separator 執行與音軌整理
   environment_service.py      可攜式環境部署與 GPU 管理
   workflow_service.py         四個分頁的處理流程（不依賴 GUI）
+  stem_index.py               記錄已分離的音軌，供重新合成沿用
 docs/
   CHANGELOG.md                版本記錄
   FUNCTION_OVERVIEW.md        功能與架構說明
@@ -49,6 +52,11 @@ py -m pip install --upgrade pyinstaller
 ```powershell
 py vocalforge_ktv_studio.py
 ```
+
+### 換成自己的 key
+
+1. 在「YouTube 一鍵製作」或「本地影片轉 KTV」分頁把 **升降 Key** 拉到想要的位置，再開始製作。檔名會加上 key，例如 `歌名_KTV_-3key.mkv`。
+2. 想再試別的 key，到「本地影片轉 KTV」分頁加入同一支影片（YouTube 下載的 MP4 在輸出資料夾），改 key 後再按開始。來源影片、AI 模型與輸出資料夾沒變時會直接沿用上次的人聲與伴奏，只重新合成。
 
 ## 打包
 

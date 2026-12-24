@@ -14,6 +14,7 @@ a = Analysis(
         'services.separation_service',
         'services.environment_service',
         'services.workflow_service',
+        'services.stem_index',
     ],
     hookspath=[],
     hooksconfig={},
