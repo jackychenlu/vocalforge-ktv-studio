@@ -1,4 +1,5 @@
 """流程測試：以假服務記錄呼叫順序與參數，不需要 GUI、網路、FFmpeg 或 AI 模型。"""
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -250,6 +251,14 @@ def test_stems_are_not_reused_after_a_change(workflow, services, change, make_fi
     else:
         (out / INDEX_NAME).write_text("{", encoding="utf-8")
     assert workflow.local_ktv_batch([str(video)]).success
+    assert services.steps().count("separate") == 2
+
+
+def test_same_named_video_in_another_folder_is_separated_again(workflow, services, make_file, tmp_path):
+    videos = [make_file(tmp_path / folder / "a.mp4") for folder in ("x", "y")]
+    for video in videos:
+        os.utime(video, ns=(10**18, 10**18))  # 檔名、大小與時間都相同
+        assert workflow.local_ktv_batch([str(video)]).success
     assert services.steps().count("separate") == 2
 
 

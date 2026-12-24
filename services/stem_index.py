@@ -34,8 +34,8 @@ class StemIndex:
 
     @staticmethod
     def _key(video: str, options: dict[str, object]) -> str:
-        path = Path(video)
-        return json.dumps([path.name, _signature(path), options], ensure_ascii=False, sort_keys=True)
+        path = Path(video).resolve()
+        return json.dumps([str(path), _signature(path), options], ensure_ascii=False, sort_keys=True)
 
     def find(self, video: str, options: dict[str, object]) -> tuple[str, str] | None:
         """回傳可沿用的 (人聲, 伴奏) 路徑。"""
