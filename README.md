@@ -1,21 +1,94 @@
-# VocalForge KTV Studio
+<div align="center">
 
-VocalForge KTV Studio 是一套 Windows 桌面工具，用於 YouTube 下載、AI 人聲/伴奏分離，以及 KTV 伴唱影片製作。
+<h1>VocalForge KTV Studio 🎤</h1>
 
-## 核心功能
+<p align="center">
+  <img src="https://img.shields.io/badge/%E7%B3%BB%E7%B5%B1-Windows%2010%20%C2%B7%2011-0078d4?style=for-the-badge" alt="系統: Windows 10 · 11">
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=for-the-badge" alt="python: 3.11+">
+  <img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.11.0-e0245e?style=for-the-badge" alt="版本: 2.11.0">
+  <img src="https://img.shields.io/badge/%E6%8E%88%E6%AC%8A-MIT-30363d?style=for-the-badge" alt="授權: MIT">
+</p>
 
-- YouTube 一鍵製作 KTV 影片
-- YouTube MP3 / MP4 純下載
-- 本地音檔批次分離人聲與伴奏
-- 本地影片批次轉 KTV 影片（支援自動或手動帶入 SRT 字幕）
-- 升降 Key（±6 個半音，速度不變），同一首歌可以保留多個 key 的版本
-- 換 key、導唱比例、音軌模式或影片格式時沿用已分離的音軌，不必重跑 AI 分離
-- 支援 MKV / MP4 輸出
-- 支援 YouTube CC 字幕下載與封裝
-- 支援 CPU 與 NVIDIA GPU 運算環境
-- 內建環境初始化與一鍵修復流程
+把 YouTube 或自己的影片變成 <b>KTV 伴唱影片</b>：<br>
+下載、AI 分離人聲、升降 Key、加字幕，一個視窗做完。
 
-## 專案結構
+<br>
+
+![主畫面的「YouTube 一鍵轉 KTV」分頁：貼上網址，選輸出資料夾、運算裝置、AI 模型和影片格式](docs/images/youtube-to-ktv.png)
+
+<i>截圖是在 Linux 上拍的，Windows 上的字型和底色會不一樣。</i>
+
+</div>
+
+## 功能特色 🎯
+
+- [x] **YouTube 一鍵製作** KTV 影片，也可以只下載 MP3／MP4
+- [x] **本地影片批次轉 KTV**，支援自動或手動帶入 SRT 字幕
+- [x] **本地音檔批次分離**人聲與伴奏
+- [x] **升降 Key**：±6 個半音，速度不變，同一首歌可以保留多個 key 的版本
+- [x] **不必重跑 AI**：換 key、導唱比例、音軌模式或影片格式時，沿用已分離的音軌
+- [x] **MKV 或 MP4**，可以封裝 YouTube CC 字幕
+- [x] **CPU 與 NVIDIA GPU** 都能跑
+- [x] **自動準備環境**，壞了可以一鍵修復
+
+## 四個分頁 📺
+
+| 分頁 | 用途 |
+| :-- | :-- |
+| YouTube 一鍵轉 KTV | 貼上網址，直接做成伴唱影片 |
+| YouTube 下載 | 只下載 MP3、MP4，可以順便分離人聲 |
+| 本地影片轉 KTV | 一次加入多支影片，帶入字幕 |
+| 本地音檔分離 | 把歌曲拆成人聲和伴奏 |
+
+![「YouTube 下載」分頁：選 MP3、MP4 和畫質](docs/images/download.png)
+
+![「本地影片轉 KTV」分頁：加入影片或資料夾，選 SRT 字幕](docs/images/local-video.png)
+
+## 環境需求 📦
+
+| 需要 | 用途 |
+| :-- | :-- |
+| Windows 10 或 11 | 執行 |
+| Python 3.11 以上，或 `py` launcher | 從原始碼執行和打包 |
+| `customtkinter` 套件 | 畫面。從原始碼執行前要先安裝 |
+| 網路和磁碟空間 | 第一次啟動會下載 FFmpeg、可攜式 Python 和 AI 套件，CPU 版約 800 MB |
+| NVIDIA 顯示卡 | 選用，分離人聲比較快 |
+
+## 快速開始 🚀
+
+```powershell
+git clone https://github.com/jackychenlu/vocalforge-ktv-studio.git
+cd vocalforge-ktv-studio
+py -m pip install customtkinter
+py vocalforge_ktv_studio.py
+```
+
+第一次啟動會問要不要安裝執行環境，按同意後等它下載完。
+
+## 運作方式 🧭
+
+```mermaid
+flowchart TD
+    Y["YouTube 網址"] -->|"yt-dlp"| V["影片和 CC 字幕"]
+    L["自己的影片<br>和 SRT"] --> V
+    V -->|"FFmpeg"| A["音訊"]
+    A -->|"audio-separator<br>AI 模型"| S["人聲"]
+    A -->|"audio-separator<br>AI 模型"| B["伴奏"]
+    S --> K["升降 Key<br>導唱比例"]
+    B --> K
+    K --> M["合成 KTV 影片<br>MKV 或 MP4"]
+    V --> M
+    S -.->|"下次直接沿用"| X["已分離的音軌"]
+    B -.-> X
+    X -.-> K
+```
+
+## 換成自己的 key 🎼
+
+1. 在「YouTube 一鍵轉 KTV」或「本地影片轉 KTV」分頁把 **升降 Key** 拉到想要的位置，再開始製作。檔名會加上 key，例如 `歌名_KTV_-3key.mkv`。
+2. 想再試別的 key，到「本地影片轉 KTV」分頁加入同一支影片（YouTube 下載的 MP4 在輸出資料夾），改 key 後再按開始。來源影片、AI 模型與輸出資料夾沒變時會直接沿用上次的人聲與伴奏，只重新合成。
+
+## 專案結構 📁
 
 ```text
 vocalforge_ktv_studio.py      主程式與 Tkinter GUI
@@ -27,6 +100,7 @@ services/
   download_service.py         yt-dlp 下載與字幕處理
   separation_service.py       audio-separator 執行與音軌整理
   environment_service.py      可攜式環境部署與 GPU 管理
+  download_integrity.py       下載檔的 TLS、SHA-256 檢查與安全解壓縮
   workflow_service.py         四個分頁的處理流程（不依賴 GUI）
   stem_index.py               記錄已分離的音軌，供重新合成沿用
 docs/
@@ -35,54 +109,38 @@ docs/
   TODO.md                     未實作項目追蹤
 ```
 
-## 開發環境
-
-- Windows 10 / 11
-- Python 3.11+ 或 `py` launcher
-- PyInstaller
-
-安裝打包工具：
+## 打包成執行檔 📦
 
 ```powershell
 py -m pip install --upgrade pyinstaller
-```
-
-## 執行
-
-```powershell
-py vocalforge_ktv_studio.py
-```
-
-### 換成自己的 key
-
-1. 在「YouTube 一鍵製作」或「本地影片轉 KTV」分頁把 **升降 Key** 拉到想要的位置，再開始製作。檔名會加上 key，例如 `歌名_KTV_-3key.mkv`。
-2. 想再試別的 key，到「本地影片轉 KTV」分頁加入同一支影片（YouTube 下載的 MP4 在輸出資料夾），改 key 後再按開始。來源影片、AI 模型與輸出資料夾沒變時會直接沿用上次的人聲與伴奏，只重新合成。
-
-## 打包
-
-使用 spec 檔打包（保留 hiddenimports 與路徑設定）：
-
-```powershell
 py -m PyInstaller --clean VocalForgeKTVStudio.spec
 ```
 
-輸出檔：
+請用 spec 檔打包，它保留了 hiddenimports 與路徑設定。輸出在 `dist/VocalForgeKTVStudio.exe`。
 
-```text
-dist/VocalForgeKTVStudio.exe
-```
+## 常見問題 🤔
 
-## 維護文件
+### ❓ 啟動時出現 `No module named 'customtkinter'`
 
-- [docs/FUNCTION_OVERVIEW.md](docs/FUNCTION_OVERVIEW.md) — 功能流程與服務架構說明
-- [docs/CHANGELOG.md](docs/CHANGELOG.md) — 版本記錄
-- [docs/TODO.md](docs/TODO.md) — 未實作項目追蹤
+執行 `py -m pip install customtkinter`，再啟動一次。
 
-## 安全注意事項
+### ❓ YouTube 下載出現 429
+
+YouTube 暫時擋下了請求。在「YouTube Cookie」選你目前登入 YouTube 的瀏覽器，再試一次。
+
+### ❓ 分離人聲很慢
+
+用 CPU 跑本來就慢。有 NVIDIA 顯示卡的話，按「檢測 GPU 環境」，再把運算裝置改成 GPU。
+
+### ❓ 環境壞掉，按開始沒反應
+
+按「一鍵修復/初始化環境」重新安裝。
+
+## 安全注意事項 🔒
 
 首次執行會下載 Python embed、FFmpeg 與 pip 並執行；下載走 HTTPS 並啟用 TLS 憑證驗證，解壓縮拒絕 zip-slip 路徑。Python embed 會比對釘選的 SHA-256，不符就停止安裝；FFmpeg／get-pip.py 為上游滾動版本、未釘選 SHA-256，請在可信網路下初始化。下載 YouTube 內容請遵守其服務條款與著作權法。漏洞回報見 [SECURITY.md](SECURITY.md)。
 
-## 測試
+## 開發 🛠️
 
 ```powershell
 py -m pip install pytest
@@ -91,7 +149,11 @@ py -m pytest tests -q
 
 測試不需要 GUI、網路或 AI 模型。實際合成影片的測試需要 PATH 中有 `ffmpeg` 與 `ffprobe`，找不到時會略過。
 
-## 授權
+- [docs/FUNCTION_OVERVIEW.md](docs/FUNCTION_OVERVIEW.md)：功能流程與服務架構說明
+- [docs/CHANGELOG.md](docs/CHANGELOG.md)：版本記錄
+- [docs/TODO.md](docs/TODO.md)：未實作項目追蹤
+
+## 授權 📝
 
 MIT，見 [LICENSE](LICENSE)。第三方元件（FFmpeg、yt-dlp、audio-separator 等）依各自授權。
 
