@@ -9,6 +9,8 @@
   <img src="https://img.shields.io/badge/%E6%8E%88%E6%AC%8A-MIT-30363d?style=for-the-badge" alt="授權: MIT">
 </p>
 
+<h3><a href="README.en.md">English</a> | 繁體中文</h3>
+
 把 YouTube 或自己的影片變成 <b>KTV 伴唱影片</b>：<br>
 下載、AI 分離人聲、升降 Key、加字幕，一個視窗做完。
 
@@ -156,7 +158,3 @@ py -m pytest tests -q
 ## 授權 📝
 
 MIT，見 [LICENSE](LICENSE)。第三方元件（FFmpeg、yt-dlp、audio-separator 等）依各自授權。
-
-## English summary
-
-VocalForge KTV Studio is a Windows desktop tool that downloads YouTube media, separates vocals/accompaniment with AI models, and builds KTV sing-along videos (MKV/MP4, optional SRT/CC subtitles). It bootstraps a portable Python + FFmpeg runtime on first run; downloads use verified HTTPS. Run with `py vocalforge_ktv_studio.py` on Windows 10/11. MIT licensed.
