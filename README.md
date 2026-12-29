@@ -85,7 +85,7 @@ flowchart TD
 
 ## 換成自己的 key 🎼
 
-1. 在「YouTube 一鍵製作」或「本地影片轉 KTV」分頁把 **升降 Key** 拉到想要的位置，再開始製作。檔名會加上 key，例如 `歌名_KTV_-3key.mkv`。
+1. 在「YouTube 一鍵轉 KTV」或「本地影片轉 KTV」分頁把 **升降 Key** 拉到想要的位置，再開始製作。檔名會加上 key，例如 `歌名_KTV_-3key.mkv`。
 2. 想再試別的 key，到「本地影片轉 KTV」分頁加入同一支影片（YouTube 下載的 MP4 在輸出資料夾），改 key 後再按開始。來源影片、AI 模型與輸出資料夾沒變時會直接沿用上次的人聲與伴奏，只重新合成。
 
 ## 專案結構 📁
@@ -100,6 +100,7 @@ services/
   download_service.py         yt-dlp 下載與字幕處理
   separation_service.py       audio-separator 執行與音軌整理
   environment_service.py      可攜式環境部署與 GPU 管理
+  download_integrity.py       下載檔的 TLS、SHA-256 檢查與安全解壓縮
   workflow_service.py         四個分頁的處理流程（不依賴 GUI）
   stem_index.py               記錄已分離的音軌，供重新合成沿用
 docs/
