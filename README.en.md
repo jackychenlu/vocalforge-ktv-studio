@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/system-Windows%2010%20%C2%B7%2011-0078d4?style=for-the-badge" alt="system: Windows 10 · 11">
   <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=for-the-badge" alt="python: 3.11+">
-  <img src="https://img.shields.io/badge/version-2.11.0-e0245e?style=for-the-badge" alt="version: 2.11.0">
+  <img src="https://img.shields.io/badge/version-2.12.0-e0245e?style=for-the-badge" alt="version: 2.12.0">
   <img src="https://img.shields.io/badge/license-MIT-30363d?style=for-the-badge" alt="license: MIT">
 </p>
 
@@ -70,13 +70,20 @@ download, AI vocal separation, key changes and subtitles, all in one window.
 
 | You need | What for |
 | :-- | :-- |
-| Windows 10 or 11 | Running the app |
-| Python 3.11 or later, or the `py` launcher | Running from source and building |
-| The `customtkinter` package | The interface. Install it before running from source |
-| Internet access and disk space | The first start downloads FFmpeg, a portable Python and the AI packages, about 800 MB for the CPU version |
+| Windows 10 or 11, 64-bit | Running the app |
+| Internet access and disk space | The first start downloads FFmpeg, a portable Python and the AI packages, about 800 MB for the CPU version, which takes about 2 GB once installed |
 | An NVIDIA graphics card | Optional. Makes vocal separation faster |
+| Python 3.11 or later (or the `py` launcher) and the `customtkinter` package | Only for running from source or building it yourself |
 
 ## Quick start 🚀
+
+1. Download `VocalForgeKTVStudio-windows-x64.zip` from the [latest release](https://github.com/jackychenlu/vocalforge-ktv-studio/releases/latest).
+2. Unpack it into a folder of its own, for example `C:\VocalForge`. Use a path with only plain English letters. Everything the app downloads, and the videos it makes, go here.
+3. Double-click `VocalForgeKTVStudio.exe`. The first time, it asks whether to install the runtime environment. Choose **Yes** and wait for the download to finish.
+
+If Windows or your antivirus blocks it, see [the FAQ](#-windows-or-my-antivirus-blocks-the-download).
+
+To run it from source instead:
 
 ```powershell
 git clone https://github.com/jackychenlu/vocalforge-ktv-studio.git
@@ -84,8 +91,6 @@ cd vocalforge-ktv-studio
 py -m pip install customtkinter
 py vocalforge_ktv_studio.py
 ```
-
-The first time it starts, it asks whether to install the runtime environment. Agree, and wait for the download to finish.
 
 ## How it works 🧭
 
@@ -142,9 +147,21 @@ Build with the spec file, because it holds the hiddenimports and path settings. 
 
 ## FAQ 🤔
 
+### ❓ Windows or my antivirus blocks the download
+
+The files are not signed with a paid certificate, so Windows does not know who made them. GitHub builds them straight from the code in this repo, and `SHA256SUMS.txt` in the release lists the checksum.
+
+- **Windows protected your PC:** choose **More info**, then **Run anyway**.
+- **[Smart App Control](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003):** when it is on, it blocks unsigned programs and allows no exception for a single one.
+- **A false alarm from your antivirus:** programs built with PyInstaller sometimes get flagged. Compare the checksum first, and run it from source if you're not sure. Don't turn your antivirus off for it.
+
+### ❓ How do I remove it?
+
+Delete the whole folder. Move your finished videos out first if they are still in there. Installing the AI packages also leaves pip's cache in `%LOCALAPPDATA%\pip\Cache`, which you can delete too.
+
 ### ❓ It says `No module named 'customtkinter'` when starting
 
-Run `py -m pip install customtkinter` and start it again.
+This only happens when you run it from source. Run `py -m pip install customtkinter` and start it again.
 
 ### ❓ YouTube downloads fail with 429
 

@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/%E7%B3%BB%E7%B5%B1-Windows%2010%20%C2%B7%2011-0078d4?style=for-the-badge" alt="系統: Windows 10 · 11">
   <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=for-the-badge" alt="python: 3.11+">
-  <img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.11.0-e0245e?style=for-the-badge" alt="版本: 2.11.0">
+  <img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-2.12.0-e0245e?style=for-the-badge" alt="版本: 2.12.0">
   <img src="https://img.shields.io/badge/%E6%8E%88%E6%AC%8A-MIT-30363d?style=for-the-badge" alt="授權: MIT">
 </p>
 
@@ -50,13 +50,20 @@
 
 | 需要 | 用途 |
 | :-- | :-- |
-| Windows 10 或 11 | 執行 |
-| Python 3.11 以上，或 `py` launcher | 從原始碼執行和打包 |
-| `customtkinter` 套件 | 畫面。從原始碼執行前要先安裝 |
-| 網路和磁碟空間 | 第一次啟動會下載 FFmpeg、可攜式 Python 和 AI 套件，CPU 版約 800 MB |
+| Windows 10 或 11，64 位元 | 執行 |
+| 網路和磁碟空間 | 第一次啟動會下載 FFmpeg、可攜式 Python 和 AI 套件，CPU 版約 800 MB，裝完約佔 2 GB |
 | NVIDIA 顯示卡 | 選用，分離人聲比較快 |
+| Python 3.11 以上（或 `py` launcher）和 `customtkinter` 套件 | 只有從原始碼執行或自己打包時需要 |
 
 ## 快速開始 🚀
+
+1. 到[最新的 release](https://github.com/jackychenlu/vocalforge-ktv-studio/releases/latest) 下載 `VocalForgeKTVStudio-windows-x64.zip`。
+2. 解壓縮到一個專用的資料夾，例如 `C:\VocalForge`。路徑不要有中文，程式下載的東西和做好的影片都會放在這裡。
+3. 點兩下 `VocalForgeKTVStudio.exe`。第一次啟動會問要不要安裝執行環境，按 **是**，等它下載完。
+
+如果 Windows 或防毒軟體擋下它，請看[常見問題](#-windows-或防毒軟體擋下下載檔)。
+
+想從原始碼執行的話：
 
 ```powershell
 git clone https://github.com/jackychenlu/vocalforge-ktv-studio.git
@@ -64,8 +71,6 @@ cd vocalforge-ktv-studio
 py -m pip install customtkinter
 py vocalforge_ktv_studio.py
 ```
-
-第一次啟動會問要不要安裝執行環境，按同意後等它下載完。
 
 ## 運作方式 🧭
 
@@ -122,9 +127,21 @@ py -m PyInstaller --clean VocalForgeKTVStudio.spec
 
 ## 常見問題 🤔
 
+### ❓ Windows 或防毒軟體擋下下載檔
+
+下載檔沒有用付費憑證簽章，所以 Windows 不知道是誰做的。檔案由 GitHub 直接用這個 repo 的程式碼打包，release 裡的 `SHA256SUMS.txt` 列出檢查碼。
+
+- **Windows 已保護您的電腦：** 按 **其他資訊**，再按 **仍要執行**。
+- **[智慧型應用程式控制](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003)：** 開著時會擋下沒有簽章的程式，也不能只放行其中一個。
+- **防毒軟體誤判：** 用 PyInstaller 打包的程式有時會被誤判。請先核對檢查碼，不放心就從原始碼執行，不要為了它關掉防毒軟體。
+
+### ❓ 怎麼移除？
+
+把整個資料夾刪掉就好，做好的影片如果還放在裡面，請先移走。安裝 AI 套件時，pip 還會在 `%LOCALAPPDATA%\pip\Cache` 留下快取，也可以一起刪掉。
+
 ### ❓ 啟動時出現 `No module named 'customtkinter'`
 
-執行 `py -m pip install customtkinter`，再啟動一次。
+從原始碼執行時才會遇到。執行 `py -m pip install customtkinter`，再啟動一次。
 
 ### ❓ YouTube 下載出現 429
 
