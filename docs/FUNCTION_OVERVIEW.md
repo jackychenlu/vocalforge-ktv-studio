@@ -1,6 +1,6 @@
 # VocalForge KTV Studio — 功能與架構說明
 
-版本 `2.11.0`。Windows 桌面 GUI 工具，支援 YouTube 下載、AI 人聲/伴奏分離與 KTV 影片合成。
+版本 `2.12.0`。Windows 桌面 GUI 工具，支援 YouTube 下載、AI 人聲/伴奏分離與 KTV 影片合成。
 
 ---
 

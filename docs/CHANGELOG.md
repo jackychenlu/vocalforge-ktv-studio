@@ -1,6 +1,8 @@
 # Changelog
 
-## 未發布
+## 2.12.0
+
+第一個提供下載檔的版本。
 
 ### 新功能
 
@@ -30,6 +32,7 @@
 - `EnvironmentService` 不再匯入 Tkinter：確認與選擇安裝模式改由 `confirm_fn`、`choose_install_mode_fn` 傳入。
 - 新增下載、分離、合成與任務管理的測試，不需要 GUI、網路或 AI 模型。
 - 新增 GitHub Actions：在 Windows 上執行 pytest 與 ruff；ruff 規則寫在 `ruff.toml`。
+- 新增發佈流程：打包 EXE 並試跑第一次啟動，推送版本標籤時放進草稿 release。打包不再使用 UPX，減少防毒軟體誤判。
 
 ## 2.11.0
 

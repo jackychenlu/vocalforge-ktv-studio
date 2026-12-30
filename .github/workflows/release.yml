@@ -1,0 +1,105 @@
+name: release
+# PR 只打包下載檔並試跑，不會發佈。
+# 推送 v2.12.0 這類標籤時，才會把檔案放進草稿 release；草稿要手動發佈，別人才看得到。
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/release-notes.md
+      - .github/third_party_licenses.py
+      - VocalForgeKTVStudio.spec
+      - vocalforge_ktv_studio.py
+      - services/environment_service.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NAME: VocalForgeKTVStudio-windows-x64
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pyinstaller==6.22.3 customtkinter==6.0.0
+      - name: 打包
+        run: |
+          python -m PyInstaller --clean --distpath pkg VocalForgeKTVStudio.spec
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item LICENSE pkg\LICENSE.txt
+          python .github\third_party_licenses.py > pkg\THIRD-PARTY-LICENSES.txt
+          if ($LASTEXITCODE) { exit 1 }
+          Select-String -Path pkg\THIRD-PARTY-LICENSES.txt -Pattern '^={80}$' -Context 0, 1 | ForEach-Object { $_.Context.PostContext } | Where-Object { $_ }
+          New-Item -ItemType Directory files | Out-Null
+          Compress-Archive pkg\* "files\$env:NAME.zip"
+      # 從這裡開始只用做好的下載檔，放在 repo 以外的資料夾
+      - name: 試跑第一次啟動
+        run: |
+          $dir = "$env:RUNNER_TEMP\download"
+          Expand-Archive "files\$env:NAME.zip" $dir
+          Get-ChildItem $dir
+          $exe = "$dir\VocalForgeKTVStudio.exe"
+          $code = (Start-Process $exe --smoke-test -Wait -PassThru).ExitCode
+          if ($code) { throw "--smoke-test 結束代碼 $code" }
+
+          # 和第一次使用的人一樣：打開程式，看到詢問時按 Enter 同意安裝 CPU 版
+          Start-Process $exe
+          $keys = New-Object -ComObject WScript.Shell
+          $asked = $false
+          foreach ($i in 1..60) { if ($keys.AppActivate("環境部署確認")) { $asked = $true; break }; Start-Sleep 1 }
+          $titles = (Get-Process VocalForgeKTVStudio).MainWindowTitle | Where-Object { $_ }
+          "視窗：$titles"
+          if (-not $asked) { throw "沒有詢問要不要安裝執行環境" }
+          Start-Sleep 1; $keys.SendKeys("{ENTER}")
+          $log = "$dir\logs\debug.log"
+          foreach ($i in 1..240) {
+            Start-Sleep 5
+            $text = Get-Content $log -Raw -Encoding utf8
+            if ($text -match "環境部署完成|❌") { break }
+          }
+          $text
+          if ($text -notmatch "環境部署完成" -or $text -match "❌") { throw "第一次啟動沒有完成安裝" }
+          if ($text -notmatch "基礎環境已就緒（CPU 模式）") { throw "AI 核心裝好了，但載入失敗" }
+          $version = ([regex]"Session Start: VocalForge KTV Studio (\S+)").Match($text).Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "標籤和程式版本 $version 不同" }
+          "安裝後共 {0:N0} MB" -f ((Get-ChildItem $dir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
+          Get-Process VocalForgeKTVStudio | Stop-Process -Force
+      - name: 用 Defender 掃描下載檔
+        run: |
+          Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureLastUpdated
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File "$env:GITHUB_WORKSPACE\pkg" -DisableRemediation
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: files/*
+          if-no-files-found: error
+
+  draft:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum -- * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag \
+            --title "VocalForge KTV Studio ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md
