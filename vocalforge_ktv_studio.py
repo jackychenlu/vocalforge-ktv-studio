@@ -17,7 +17,7 @@ from services.environment_service import EnvironmentService
 from services.workflow_service import CANCELLED, WorkflowService, WorkflowSettings
 
 APP_NAME = "VocalForge KTV Studio"
-APP_VERSION = "2.11.0"
+APP_VERSION = "2.12.0"
 APP_DESCRIPTION = "專業人聲分離、YouTube 下載與 KTV 伴唱製作工作台"
 
 # 防止 EXE 遞迴啟動

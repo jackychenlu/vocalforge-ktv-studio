@@ -1,7 +1,7 @@
 # VocalForge KTV Studio — 專案規範
 
 > Windows Python 桌面應用，提供 YouTube 下載、AI 人聲分離（Demucs/UVR）、FFmpeg KTV 影片合成。
-> 版本：v2.11.0 | 語言：Python 3.11+ | 平台：Windows 11
+> 版本：v2.12.0 | 語言：Python 3.11+ | 平台：Windows 11
 
 ## 執行與開發指令
 
