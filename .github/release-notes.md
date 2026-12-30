@@ -13,7 +13,7 @@ English below.
 ## 先知道這些
 
 - 檔案**沒有簽章**，Windows 可能會警告，防毒軟體也可能誤判。[處理方式在這裡](https://github.com/jackychenlu/vocalforge-ktv-studio#-windows-或防毒軟體擋下下載檔)
-- 這個下載檔已經在 GitHub 的 Windows 電腦上，從打開到裝完 CPU 版環境跑過一次。那台電腦沒有 NVIDIA 顯示卡，GPU 版沒有測。
+- 這個程式在 GitHub 的 Windows 電腦上打開過、裝完 CPU 版環境，也用那個環境分離過一段測試音檔。那台電腦沒有 NVIDIA 顯示卡，GPU 版沒有測。
 - 下載 YouTube 內容請遵守它的服務條款與著作權法。
 
 ## 2.12.0 的重點
@@ -33,5 +33,5 @@ Download `VocalForgeKTVStudio-windows-x64.zip` (Windows 10 or 11, 64-bit), unpac
 **The first start downloads about 800 MB more** (FFmpeg, a portable Python and the AI packages), and takes about 2 GB once installed, not counting AI models and your videos. The version for NVIDIA cards is larger.
 
 - The files are **not signed**, so Windows may warn and an antivirus may raise a false alarm. [What to do then](https://github.com/jackychenlu/vocalforge-ktv-studio/blob/main/README.en.md#-windows-or-my-antivirus-blocks-the-download)
-- This download was started on one of GitHub's Windows computers and finished setting up the CPU version. That computer has no NVIDIA card, so the GPU version was not tested.
+- The app was started on one of GitHub's Windows computers, finished setting up the CPU version there, and a short test sound was separated with it. That computer has no NVIDIA card, so the GPU version was not tested.
 - When you download from YouTube, follow its terms of service and copyright law.

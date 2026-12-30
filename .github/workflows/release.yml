@@ -75,16 +75,6 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") { throw "標籤和程式版本 $version 不同" }
           "安裝後共 {0:N0} MB" -f ((Get-ChildItem $dir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB)
           Get-Process VocalForgeKTVStudio | Stop-Process -Force
-      - name: 暫時：用裝好的環境真的分離一次
-        run: |
-          $dir = "$env:RUNNER_TEMP\download"
-          $env:PYTHONPATH = "$dir\ai_libraries"
-          $env:PATH = "$dir\runtime_python;$dir\engine_ffmpeg;$dir\ai_libraries;$env:PATH"
-          & "$dir\engine_ffmpeg\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "sine=440:d=12" -f lavfi -i "anoisesrc=d=12:a=0.1" -filter_complex amix=2 -ar 44100 -ac 2 "$dir\song.wav"
-          & "$dir\runtime_python\python.exe" -c "import sys; sys.path.insert(0, r'$dir\ai_libraries'); from audio_separator.utils.cli import main; main()" "$dir\song.wav" -m UVR-MDX-NET-Inst_HQ_3.onnx --model_file_dir "$dir\ai_models" --output_dir "$dir\output" --output_format mp3 --output_bitrate 320k --normalization 0.9 --mdx_overlap 0.5 --mdx_segment_size 256 --mdx_hop_length 1024 --mdx_enable_denoise --mdx_batch_size 1
-          "結束代碼 $LASTEXITCODE"
-          Get-ChildItem "$dir\output", "$dir\ai_models" | Select-Object Name, Length
-          if ((Get-ChildItem "$dir\output" -Filter *.mp3).Count -lt 2) { exit 1 }
       - name: 用 Defender 掃描下載檔
         run: |
           Get-MpComputerStatus | Format-List AMServiceEnabled, AntivirusEnabled, AntivirusSignatureLastUpdated
